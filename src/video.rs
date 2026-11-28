@@ -266,12 +266,14 @@ fn usb_speed_cleared() -> Value {
     json!({"usb_speed":null,"usb_fps":null,"usb_clip_fps":null})
 }
 /// `drm_mode`: the HDMI mode already on screen (`Display::mpv_mode`), kept
-/// for playback; `None` lets mpv pick the monitor's preferred mode.
+/// for playback; `None` lets mpv pick the monitor's preferred mode. `start`:
+/// where to begin (seconds), for a clip that moved to another monitor.
 fn spawn_usb_player(
     args: &WorkerArgs,
     path: &Path,
     drm_mode: Option<&str>,
     stretch: bool,
+    start: Option<f64>,
 ) -> anyhow::Result<UsbPlayer> {
     let socket = usb_mpv_socket(&args.video_socket);
     let _ = std::fs::remove_file(&socket);
@@ -366,6 +368,12 @@ fn spawn_usb_player(
     } else {
         cmd.args(["--hwdec=auto", "--vo=null"]);
     }
+    if let Some(fps) = crate::recording::raw_fps(path) {
+        cmd.arg(format!("--demuxer-lavf-o=framerate={fps}"));
+    }
+    if let Some(at) = start.filter(|s| s.is_finite() && *s > 0.0) {
+        cmd.arg(format!("--start={at:.3}"));
+    }
     cmd.arg(path);
     let child = cmd
         .stdin(Stdio::null())
@@ -459,7 +467,15 @@ fn starts_frame(nal: &[u8]) -> bool {
 fn spawn_loop(args: &WorkerArgs, video: &Path, report: Report) -> anyhow::Result<Loop> {
     let info = crate::assets::video_info(video);
     let units = nal_units(&std::fs::read(video)?)?;
-    let mut player = spawn_player(args, false, report, Arc::default(), Role::Fallback, None)?;
+    let mut player = spawn_player(
+        args,
+        false,
+        report,
+        Arc::default(),
+        Role::Fallback,
+        None,
+        None,
+    )?;
     let mut stdin = player
         .child
         .stdin
@@ -590,6 +606,7 @@ pub fn start(
     recording: crate::recording::Controller,
     disk_warning: Arc<Mutex<Option<std::path::PathBuf>>>,
     network_notice: Arc<Mutex<Option<std::path::PathBuf>>>,
+    tv_view: Arc<Mutex<Option<crate::tv_qr::View>>>,
     stream: crate::stream::Controller,
 ) -> anyhow::Result<thread::JoinHandle<()>> {
     if args.video_socket.exists() {
@@ -633,7 +650,22 @@ pub fn start(
         // which USB playback keeps (the display itself is dropped for it).
         let mut display_mode: Option<String> = None;
         let mut current = store.get();
-        args.connector = current.hdmi_connector.or(cli_connector);
+        // `requested`: the connector chosen in Settings (or on the command
+        // line), `None` for automatic. `args.connector` is the one the
+        // picture is on (the display's choice once there is one), which
+        // kmssink and mpv are started on: in automatic mode they would
+        // otherwise pick the first connected connector themselves, which is
+        // the forced HDMI-A-1 even with its monitor unplugged.
+        let mut requested = current.hdmi_connector.or(cli_connector);
+        args.connector = requested;
+        // Black on the HDMI outputs the picture is not on (`display.rs`).
+        let mut blanker = (args.output == "hdmi")
+            .then(crate::display::Blanker::open)
+            .flatten();
+        let mut blanked_at = Instant::now();
+        let mut usb_checked_at = Instant::now();
+        // Where a clip that moved to another monitor starts again (seconds).
+        let mut usb_resume: Option<f64> = None;
         let mut annex = crate::h264::AnnexB::default();
         let mut parameters = crate::h264::Parameters::default();
         // The newest SPS and PPS: a new decoder can start at the next
@@ -661,6 +693,8 @@ pub fn start(
         // says nothing about whether the display can do the stretch.
         let mut stretch_suspect = false;
         let mut shown_warning: Option<std::path::PathBuf> = None;
+        // The spectator QR codes the screen was last built for (`tv_qr.rs`).
+        let mut shown_qr: Option<crate::tv_qr::View> = None;
         while !shutdown.load(Ordering::Relaxed) {
             let settings = store.get();
             let live = last_input.is_some_and(|t| t.elapsed() <= Duration::from_millis(1500));
@@ -679,7 +713,10 @@ pub fn start(
                     display_mode = None;
                 }
                 current = settings.clone();
-                args.connector = current.hdmi_connector.or(cli_connector);
+                requested = current.hdmi_connector.or(cli_connector);
+                // Automatic keeps the connector in use (if it still has a
+                // monitor, see `display::choose`).
+                args.connector = requested.or(args.connector);
                 child_stretch = None;
                 stretch_rejected = None;
                 stretch_suspect = false;
@@ -713,14 +750,28 @@ pub fn start(
             // once there is no live input to glitch; rebuilding the display
             // while the goggles are still streaming would briefly interrupt
             // the live picture just to change what's underneath it.
-            let warning = disk_warning
-                .lock()
-                .unwrap()
-                .clone()
+            // The QR codes the pilot switched on come first, and are the one
+            // thing that rebuilds the screen under a live picture: the TV's
+            // decoder starts again beside them (or stops, with the codes over
+            // the whole screen). The goggles, the recording and the stream do
+            // not notice.
+            let qr = tv_view.lock_ok().clone();
+            let qr_changed = qr != shown_qr;
+            if qr_changed {
+                shown_qr = qr.clone();
+                child = None;
+            }
+            let qr_full = qr
+                .as_ref()
+                .is_some_and(|q| q.mode == crate::tv_qr::Mode::Full);
+            let warning = qr
+                .as_ref()
+                .map(|q| q.picture.clone())
+                .or_else(|| disk_warning.lock_ok().clone())
                 .or_else(|| network_notice.lock_ok().clone());
             let input_gone_now =
                 last_input.is_none_or(|t| t.elapsed() > Duration::from_millis(1500));
-            if input_gone_now && warning != shown_warning {
+            if (input_gone_now || qr_changed) && warning != shown_warning {
                 display = None;
                 // Otherwise a fallback-video loop already running on its own
                 // overlay plane would just keep covering the image this
@@ -745,20 +796,46 @@ pub fn start(
                         .map(|id| store.dir.join("images").join(id))
                 });
                 match crate::display::Display::prepare(
+                    requested,
                     args.connector,
                     &current.hdmi_mode,
                     image.as_deref(),
                 ) {
                     Ok(d) => {
                         report(d.info.clone());
+                        if args.connector != Some(d.connector) {
+                            eprintln!(
+                                "HDMI: the picture is on {}",
+                                drm_connector_name(d.connector)
+                                    .unwrap_or_else(|| format!("connector {}", d.connector))
+                            );
+                        }
+                        args.connector = Some(d.connector);
                         display_mode = Some(d.mpv_mode.clone());
                         child = None;
+                        match blanker.as_mut().map(|b| b.update(Some(d.connector))) {
+                            Some(Ok(true)) => eprintln!("HDMI: the other outputs are black"),
+                            Some(Err(e)) => eprintln!("HDMI: unused outputs not set black: {e:#}"),
+                            _ => {}
+                        }
+                        blanked_at = Instant::now();
                         display = Some(d);
                     }
                     Err(e) => {
                         display_mode = None;
                         report(json!({"hdmi":"unavailable","display_error":format!("{e:#}")}))
                     }
+                }
+            }
+            // A monitor plugged in later, or the console that took an unused
+            // output back: black again (cheap when nothing changed; nothing
+            // happens while kmssink or mpv hold the master).
+            if blanked_at.elapsed() > Duration::from_secs(5) && current_usb.is_none() {
+                blanked_at = Instant::now();
+                if let Some(b) = blanker.as_mut()
+                    && let Ok(true) = b.update(args.connector)
+                {
+                    eprintln!("HDMI: the other outputs are black again");
                 }
             }
             // An explicit request to play a USB-drive video takes over the
@@ -809,8 +886,13 @@ pub fn start(
                 && args.output == "hdmi"
                 && display.is_none()
             {
-                match spawn_usb_player(&args, &path, display_mode.as_deref(), settings.stretch_usb)
-                {
+                match spawn_usb_player(
+                    &args,
+                    &path,
+                    display_mode.as_deref(),
+                    settings.stretch_usb,
+                    usb_resume.take(),
+                ) {
                     Ok(p) => {
                         usb_stretched = settings.stretch_usb;
                         usb_player = Some(p);
@@ -843,6 +925,37 @@ pub fn start(
                     {
                         usb_speed_shown = true;
                         report(status);
+                    }
+                }
+                // Automatic output: the clip follows the monitor like the
+                // picture does (`display::should_move`). mpv cannot change
+                // its output, so it starts again on the other connector where
+                // it was.
+                if usb_player.is_some()
+                    && requested.is_none()
+                    && usb_checked_at.elapsed() >= Duration::from_secs(3)
+                {
+                    usb_checked_at = Instant::now();
+                    if let (Some(b), Some(on)) = (blanker.as_ref(), args.connector) {
+                        let ports = b.ports(Some(on));
+                        if crate::display::should_move(&ports, on)
+                            && let Some(next) = crate::display::choose(&ports, None, Some(on))
+                        {
+                            let socket = usb_mpv_socket(&args.video_socket);
+                            usb_resume = mpv_command(&socket, json!(["get_property", "time-pos"]))
+                                .ok()
+                                .and_then(|r| r["data"].as_f64());
+                            eprintln!(
+                                "HDMI: the monitor left {}; the clip goes on on {} at {:.1} s",
+                                drm_connector_name(on).unwrap_or_default(),
+                                drm_connector_name(next).unwrap_or_default(),
+                                usb_resume.unwrap_or(0.0)
+                            );
+                            usb_player = None;
+                            display_mode = b.mpv_mode(next, &current.hdmi_mode);
+                            args.connector = Some(next);
+                            usb_speed.reset();
+                        }
                     }
                 }
                 thread::sleep(Duration::from_millis(100));
@@ -922,7 +1035,10 @@ pub fn start(
                 );
             }
             if stats_at.elapsed() >= Duration::from_secs(1) {
-                report(json!({"input_fps":frames as f64/stats_at.elapsed().as_secs_f64()}));
+                let fps = frames as f64 / stats_at.elapsed().as_secs_f64();
+                report(json!({"input_fps": fps}));
+                // The camera's rate, for the MP4 made from a recording later.
+                recording.note_fps(fps);
                 stats_at = Instant::now();
                 frames = 0;
                 if let Some(reason) = recording.enforce_space(&recordings_dir) {
@@ -992,6 +1108,11 @@ pub fn start(
                 }
                 let mut started_from_idr = false;
                 if child.is_none() {
+                    // Codes over the whole screen: the picture is only decoded for
+                    // the console's preview, and not at all without one.
+                    if qr_full && !current.preview_enabled {
+                        continue;
+                    }
                     let kind = nal.get(3).map(|b| b & 31);
                     started_from_idr = kind == Some(5)
                         && nal.get(4).is_some_and(|v| v & 0x80 != 0)
@@ -1003,7 +1124,7 @@ pub fn start(
                     // Hand the decoder and HDMI overlay over from the loop.
                     fallback = None;
                     let mut playback_args = args.clone();
-                    if args.output == "hdmi" && display.is_none() {
+                    if args.output == "hdmi" && (display.is_none() || qr_full) {
                         playback_args.output = "test".into();
                     }
                     // The previous decoder was stretched and never showed a
@@ -1027,8 +1148,21 @@ pub fn start(
                         &nal
                     };
                     let size = crate::h264::sps_size(sps_nal);
-                    let pixel_aspect = current
-                        .stretch_live
+                    // Beside the QR codes: the picture goes where the drawing keeps
+                    // room for it, in the shape it has (no stretching to the screen).
+                    let render_rect = qr
+                        .as_ref()
+                        .filter(|q| q.mode == crate::tv_qr::Mode::Beside)
+                        .and_then(|_| {
+                            let info = &display.as_ref()?.info;
+                            let out = |key: &str| u32::try_from(info[key].as_u64()?).ok();
+                            Some(crate::tv_qr::screen_rect(
+                                crate::tv_picture::BESIDE_VIDEO,
+                                out("hdmi_width")?,
+                                out("hdmi_height")?,
+                            ))
+                        });
+                    let pixel_aspect = (current.stretch_live && render_rect.is_none())
                         .then(|| {
                             let info = &display.as_ref()?.info;
                             let out = |key: &str| u32::try_from(info[key].as_u64()?).ok();
@@ -1044,6 +1178,7 @@ pub fn start(
                         preview.clone(),
                         Role::Live,
                         pixel_aspect,
+                        render_rect,
                     ) {
                         Ok(p) => {
                             child = Some(p);
@@ -1177,6 +1312,9 @@ fn spawn_player(
     role: Role,
     // Stretches the picture over the screen, see `fill_par`.
     pixel_aspect: Option<(u32, u32)>,
+    // Puts the picture on this part of the screen (`render-rectangle`; the
+    // display chip scales it, it costs the Pi nothing).
+    render_rect: Option<crate::tv_qr::Rect>,
 ) -> anyhow::Result<Player> {
     let mut cmd = Command::new("gst-launch-1.0");
     cmd.args([
@@ -1230,6 +1368,11 @@ fn spawn_player(
         && let Some(id) = args.connector
     {
         sink += &format!(" connector-id={id}");
+    }
+    if args.output == "hdmi"
+        && let Some((x, y, w, h)) = render_rect
+    {
+        sink += &format!(" render-rectangle=<{x},{y},{w},{h}>");
     }
     cmd.args([
         "fpsdisplaysink",
@@ -1619,6 +1762,9 @@ mod tests {
             "wifi_always_ap",
             "terminal_enabled",
             "stretch_usb",
+            // The touch panel has its own loop (`panel/`), never the HDMI output.
+            "panel_enabled",
+            "panel_scale",
         ];
         let json = serde_json::to_value(crate::settings::Settings::default()).unwrap();
         for key in json.as_object().unwrap().keys() {

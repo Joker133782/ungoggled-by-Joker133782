@@ -21,6 +21,11 @@ use std::{
 /// image's root password.
 pub const KEEP_ENV: &str = "UNGOGGLED_KEEP_SYSTEM_PASSWORD";
 
+/// The published password every image starts with (SSH, the Pi's own Wi-Fi,
+/// the control interface until a first password is chosen) and that a
+/// forgotten-password reset puts back.
+pub const FACTORY_PASSWORD: &str = "ungoggled";
+
 /// Sets the password of `root` to `password`.
 pub fn set_root(password: &str) -> Result<()> {
     if std::env::var_os(KEEP_ENV).is_some() {

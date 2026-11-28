@@ -28,7 +28,9 @@ export function GogglesPanel({
   detected,
   disabled,
   onSave,
+  onTest,
 }: {
+  onTest: () => void;
   settings: Settings | null;
   status: Status | null;
   /** What the receiver reports right now, e.g. "Goggles 3 (detected)". */
@@ -62,7 +64,7 @@ export function GogglesPanel({
   }
 
   return (
-    <section className="panel goggles">
+    <section className="panel goggles" id="goggles">
       <PanelHead icon={<IconGoggles />} title="Goggles" wiki="goggles" />
       <label htmlFor="goggles-type">Goggles type</label>
       <select
@@ -96,6 +98,11 @@ export function GogglesPanel({
       <p className="help">
         Automatic works for most goggles. Not found? Pick the type.
       </p>
+      <div className="actions">
+        <button type="button" onClick={onTest}>
+          Test my goggles
+        </button>
+      </div>
     </section>
   );
 }

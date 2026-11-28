@@ -59,7 +59,7 @@ file's header refers to.
 
 ## Optional legacy decoder plugin
 
-`scripts/build-legacy-omx.sh` downloads and builds unmodified gst-omx 1.14.4,
+`scripts/historical/build-legacy-omx.sh` downloads and builds unmodified gst-omx 1.14.4,
 under its GNU LGPL 2.1 license. It is loaded into the external GStreamer process.
 No GStreamer source or binary is embedded in the Rust executable. The archive,
 checksum and build configuration are documented in FINDINGS.MD and the script.

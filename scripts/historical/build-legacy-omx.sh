@@ -5,7 +5,7 @@
 # libgstreamer1.0-dev, libgstreamer-plugins-base1.0-dev, libraspberrypi-dev.
 # No system libraries are replaced. Pass a writable absolute installation prefix.
 set -eu
-prefix=${1:?Usage: scripts/build-legacy-omx.sh /absolute/install/prefix}
+prefix=${1:?Usage: scripts/historical/build-legacy-omx.sh /absolute/install/prefix}
 case "$prefix" in /*) ;; *) echo 'Prefix must be absolute.' >&2; exit 1;; esac
 test -f /opt/vc/include/IL/OMX_Broadcom.h
 pkg-config --exists gstreamer-1.0 gstreamer-video-1.0 gstreamer-audio-1.0

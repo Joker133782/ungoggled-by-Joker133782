@@ -56,6 +56,7 @@
       <symbol id="i-pins" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5" stroke-width="1.7"/><circle cx="7" cy="9.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="9.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="17" cy="9.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="7" cy="14.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="14.5" r="1.3" fill="currentColor" stroke="none"/><circle cx="17" cy="14.5" r="1.3" fill="currentColor" stroke="none"/></symbol>
       <symbol id="i-button" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4" stroke-width="1.7"/><circle cx="12" cy="12" r="4" stroke-width="1.7"/></symbol>
       <symbol id="i-fan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke-width="1.7"/><path id="i-fan-blade" d="M12 12c-1.2-2.6-.8-5.3 1.4-5.6 1.8-.2 2.4 2.2.6 4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 12c-1.2-2.6-.8-5.3 1.4-5.6 1.8-.2 2.4 2.2.6 4" transform="rotate(120 12 12)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 12c-1.2-2.6-.8-5.3 1.4-5.6 1.8-.2 2.4 2.2.6 4" transform="rotate(240 12 12)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-touch" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="12" rx="2" stroke-width="1.7"/><path d="M13 21.5v-6.2a1.3 1.3 0 0 1 2.6 0v3.2l2.4.5a1.6 1.6 0 0 1 1.2 1.8l-.2 1" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.5" stroke-width="1.7"/><path d="M6.5 10h1M10.5 10h1M14.5 10h1M8 14h8" stroke-width="1.7" stroke-linecap="round"/></symbol>
       <symbol id="i-network" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="2.5" stroke-width="1.7"/><circle cx="5.5" cy="18.5" r="2.5" stroke-width="1.7"/><circle cx="18.5" cy="18.5" r="2.5" stroke-width="1.7"/><path d="M12 8v4M12 12l-5 4.5M12 12l5 4.5" stroke-width="1.7" stroke-linecap="round"/></symbol>
     </svg>
@@ -120,6 +121,7 @@
           <ul>
             <li><a href="#preview"><svg class="icon"><use href="#i-preview"/></svg>Preview &amp; receiver</a></li>
             <li><a href="#goggles"><svg class="icon"><use href="#i-goggles"/></svg>Goggles</a></li>
+            <li><a href="#goggles-test"><svg class="icon"><use href="#i-goggles"/></svg>Goggles test</a></li>
             <li><a href="#hdmi"><svg class="icon"><use href="#i-hdmi"/></svg>HDMI &amp; idle screen</a></li>
             <li><a href="#recording"><svg class="icon"><use href="#i-record"/></svg>Recording</a></li>
             <li><a href="#usb"><svg class="icon"><use href="#i-usb"/></svg>USB video player</a></li>
@@ -135,6 +137,7 @@
             <li><a href="#extra-buttons"><svg class="icon"><use href="#i-button"/></svg>Extra buttons</a></li>
             <li><a href="#power-button"><svg class="icon"><use href="#i-power"/></svg>Power button (GPIO 3)</a></li>
             <li><a href="#fan"><svg class="icon"><use href="#i-fan"/></svg>Fan</a></li>
+            <li><a href="#touch-panel"><svg class="icon"><use href="#i-touch"/></svg>Touch screen (DSI)</a></li>
           </ul>
         </div>
         <div class="nav-group">
@@ -148,6 +151,7 @@
           <h2>System &amp; upkeep</h2>
           <ul>
             <li><a href="#system"><svg class="icon"><use href="#i-clock"/></svg>System &amp; clock</a></li>
+            <li><a href="#health"><svg class="icon"><use href="#i-chip"/></svg>Pi health</a></li>
             <li><a href="#graphs"><svg class="icon"><use href="#i-chart"/></svg>Graphs (last 30 minutes)</a></li>
             <li><a href="#terminal"><svg class="icon"><use href="#i-terminal"/></svg>Terminal</a></li>
             <li><a href="#updates"><svg class="icon"><use href="#i-update"/></svg>Software updates</a></li>
@@ -274,6 +278,7 @@
               <li>Open <code>http://192.168.50.1</code> in the browser. <code>ungoggled.local</code> also works on most devices.</li>
               <li>The very first visit asks you to choose a <a href="#password">password</a> (at least 8 characters).</li>
             </ol>
+            <p><strong>No typing needed:</strong> until a password is set, the screen shows two QR codes while no goggles picture is running. Point the phone's camera at the left one to join the Wi-Fi, and at the right one to open the console. The Wi-Fi password is only shown on the screen while it is still the standard one. Once you have chosen a password the screen goes back to the idle screen by itself (and comes back after a <a href="#password-reset">password reset</a>).</p>
             <div class="callout note"><svg class="icon"><use href="#i-note"/></svg><div><span class="ct">Expected warnings</span><p>Your phone may say the Wi-Fi has <strong>no internet</strong>. That is normal: stay connected. Over <code>https://</code> the browser warns once that the connection isn't private, because the Pi makes its own certificate. Tap <span class="ui">Advanced</span>, then <span class="ui">Proceed</span>.</p></div></div>
             <h3 id="console-tabs">The four tabs of the console</h3>
             <div class="table-wrap">
@@ -282,11 +287,15 @@
                 <tbody>
                   <tr><td><strong>Live</strong></td><td>Goggles and HDMI status, <a href="#preview">preview</a>, <a href="#recording">recording buttons</a>, <a href="#stream">spectator stream</a></td></tr>
                   <tr><td><strong>Videos</strong></td><td><a href="#usb">USB video player</a> and your saved <a href="#recording">recordings</a></td></tr>
-                  <tr><td><strong>Settings</strong></td><td><a href="#goggles">Goggles</a>, <a href="#hdmi">HDMI &amp; idle screen</a>, recording, <a href="#wifi">Wi-Fi</a>, <a href="#hardware">beeper, LEDs &amp; buttons</a>, <a href="#graphs">graphs</a>, <a href="#terminal">terminal</a>, <a href="#password">password</a></td></tr>
+                  <tr><td><strong>Settings</strong></td><td><a href="#goggles">Goggles</a>, <a href="#hdmi">HDMI &amp; idle screen</a>, recording, <a href="#wifi">Wi-Fi</a>, <a href="#hardware">beeper, LEDs &amp; buttons</a>, <a href="#password">password</a></td></tr>
                   <tr><td><strong>System</strong></td><td><a href="#updates">Updates and versions</a>, <a href="#system">clock, reboot, shut down</a>, <a href="#graphs">last 30 minutes</a>, <a href="#log">diagnostics</a>, terminal</td></tr>
                 </tbody>
               </table>
             </div>
+            <h3 id="start-walkthrough">The guided tour</h3>
+            <p>The first time a phone opens the console, a short sheet walks through what a new Pi needs first: the picture, the goggles test, recordings, the Wi-Fi, updates. Every card has a <span class="ui">Show me</span> button: it closes the sheet, jumps to that panel and rings it for a moment, with the card's text under it, so the words and the real button are on the screen together. <span class="ui">Done</span> on the bubble ends the tour.</p>
+            <p>After an update, the same kind of sheet shows what is new in that version: one card for each change you can see or use, with a <span class="ui">Show me</span> for the panel it lives in. It opens once per phone, when the new version is running, never while an update installs (a phone that has never been through the tour gets the tour first, and counts as having seen the news of the version it is on). The cards are the same short list that is in the <a href="#whats-new">news list</a> below.</p>
+            <div class="callout tip"><svg class="icon"><use href="#i-tip"/></svg><div><span class="ct">Open it again, or switch it off</span><p><span class="ui">System</span> › <span class="ui">System</span> has <span class="ui">Show the tour</span> and <span class="ui">What's new</span>, and a switch <span class="ui">Open the tour and the news by themselves</span>. What a phone has seen is remembered on that phone only (in its browser), nothing is stored on the Pi. A phone that blocks site data never opens the sheet by itself.</p></div></div>
           </section>
 
           <section class="doc" id="install" data-group="Start" data-keywords="home screen pwa shortcut fullscreen certificate android chrome">
@@ -317,7 +326,7 @@
             <h3 id="reconnect-goggles">Reconnect goggles</h3>
             <p>On the Live tab. Starts a fresh connection to the goggles without restarting everything. <strong>Try this first if the picture gets stuck.</strong></p>
             <h3 id="start-stop-receiver">Start / Stop receiver</h3>
-            <p>On the System tab. Stops listening to the goggles entirely; the screen keeps showing the idle screen. Mostly useful for troubleshooting: normally leave it running. The receiver starts by itself when the Pi starts and recovers on its own after the cable was pulled.</p>
+            <p>On the System tab, inside the <em>Diagnostics</em> fold. Stops listening to the goggles entirely; the screen keeps showing the idle screen. Mostly useful for troubleshooting: normally leave it running. The receiver starts by itself when the Pi starts and recovers on its own after the cable was pulled.</p>
           </section>
 
           <section class="doc" id="goggles" data-group="Using it" data-keywords="goggles type automatic goggles3 goggles2 v1 v2 o3 o4 air unit protocol detect remembered">
@@ -372,6 +381,41 @@
             <div class="callout note"><svg class="icon"><use href="#i-note"/></svg><div><span class="ct">For helpers</span><p>If <code>UNGOGGLED_GOGGLES</code> is set in <code>/etc/default/dji-hdmi</code> on the Pi, that value is used while the console says Automatic; the panel then shows <span class="ui">System default: …</span>. What happened is written to the <a href="#log">log</a>: search for <code>Goggles protocol:</code>.</p></div></div>
           </section>
 
+          <section class="doc" id="goggles-test" data-group="Using it" data-keywords="goggles test diagnosis no picture black screen cable drone not working check step verdict log 30 days">
+            <div class="doc-head"><span class="icon-badge"><svg class="icon"><use href="#i-goggles"/></svg></span><h2>Goggles test <span class="tag new">new</span></h2></div>
+            <p class="where">Where: <b>Live</b> tab › <span class="ui">Test my goggles</span>, or <b>Settings</b> › <b>Goggles</b> › <span class="ui">Test my goggles</span></p>
+            <p class="lead">No picture, and you do not know whether it is the cable, the goggles, the drone or the screen? The test goes through them one by one and tells you what to check.</p>
+            <h3 id="goggles-test-steps">What it does</h3>
+            <ol class="steps">
+              <li><strong>Plug the goggles in.</strong> Plug them into the Pi's <strong>USB-C</strong> port and switch them on. The test ticks this off when the Pi sees them.</li>
+              <li><strong>The goggles answer.</strong> The Pi and the goggles shake hands.</li>
+              <li><strong>Switch on the drone.</strong> Its picture arrives at the Pi.</li>
+              <li><strong>The picture shows on the screen.</strong> The test asks <em>Do you see the goggles' picture on the screen?</em> Answer Yes or No.</li>
+              <li><strong>Steady for 20 seconds.</strong> It watches that the picture does not restart or drop out.</li>
+            </ol>
+            <p>Each step has a time limit. When one does not happen in time, the test stops and says what that means and what to check. If the goggles are already sending a picture when you start, it skips ahead to the screen. The test only <em>looks</em>: it never restarts the receiver, so it is safe to run during a session.</p>
+            <h3 id="goggles-test-verdicts">What the answers mean</h3>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>The test says</th><th>What to check</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>The Pi does not see the goggles</strong></td><td>The cable must carry data, not only power (a charge-only cable does nothing). It belongs in the Pi's USB-C port, not a USB-A port. An OTG adapter sits on the goggles' end. The goggles must be on.</td></tr>
+                  <tr><td><strong>The goggles are plugged in but do not start talking</strong></td><td>Unplug the cable and plug it in again with the goggles already switched on.</td></tr>
+                  <tr><td><strong>The goggles are connected, but no picture arrives</strong></td><td>Is the drone switched on and linked to these goggles? The Pi cannot show what the goggles do not send.</td></tr>
+                  <tr><td><strong>These goggles do not send a picture</strong> (Goggles 2)</td><td>Goggles 2 support is experimental. Use <span class="ui">Download diagnostics</span> in the answer and send the file along when you ask for help.</td></tr>
+                  <tr><td><strong>The Pi has a picture but cannot show it on a screen</strong></td><td>Check the HDMI cable, the HDMI port next to the USB-C port, and that the screen is on.</td></tr>
+                  <tr><td><strong>The screen may be on another input</strong></td><td>You answered No although the Pi plays the picture. Switch the screen to the HDMI input the Pi is on. If that does not help, choose <span class="ui">Automatic</span> under <a href="#hdmi">HDMI</a>, Output mode.</td></tr>
+                  <tr><td><strong>The picture is not steady</strong></td><td>It restarted or dropped while the test watched. Check the cable and its plugs, and the goggles' link to the drone.</td></tr>
+                  <tr><td><strong>The USB connection keeps dropping</strong></td><td>Cable or plug: try another cable.</td></tr>
+                  <tr><td><strong>The Pi's power supply is too weak</strong></td><td>The Pi reported under-voltage during the test. See <a href="#faq-power">Power supply too weak</a>.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>The answers say what the Pi could observe and tell you to <em>check</em> things; they cannot see inside the goggles or the drone.</p>
+            <h3 id="goggles-test-history">In the last 30 days</h3>
+            <p>Under the answer, <span class="ui">In the last 30 days</span> counts from the <a href="#log">log</a> how often the picture started and was lost, how long the first picture usually takes after plugging in, how often USB was plugged in and out, whether the Pi reported a weak power supply, and the hottest temperature. It helps to tell a one-off from a pattern, and the same numbers are in the diagnostics download (<code>log-summary.json</code>). Days before the clock was set can be counted, but their dates are not shown.</p>
+          </section>
+
           <section class="doc" id="hdmi" data-group="Using it" data-keywords="screen monitor tv display resolution 1080p 4k 4k60 refresh mode port stretch 4:3 black bars idle fallback logo video image upload">
             <div class="doc-head"><span class="icon-badge"><svg class="icon"><use href="#i-hdmi"/></svg></span><h2>HDMI &amp; idle screen</h2></div>
             <p class="where">Where: <b>Settings</b> › <b>HDMI</b> and <b>Idle screen</b></p>
@@ -396,9 +440,11 @@
             </div>
             <h3 id="hdmi-modes">Output mode</h3>
             <p><strong>Automatic</strong> uses 1080p at up to 60 Hz, which is right for almost everyone. You can also pick any other mode the screen offers, including interlaced modes like 1080i for equipment that needs them. Interlaced modes are listed by field rate, so 1080i60 carries 30 full pictures per second. The picture is scaled to the chosen resolution, and applying a mode interrupts the output briefly.</p>
+            <h3 id="hdmi-two" data-keywords="two monitors second screen black unplug output port automatic hdmi0 hdmi1">Two monitors</h3>
+            <p>The picture goes to one monitor. With <strong>Output port</strong> on Automatic it goes to the one that is plugged in; when you unplug that monitor, the picture moves to the other one within a few seconds, a playing video too (it goes on where it was). Plugging the first one in again does not take the picture back. A monitor without the picture stays black. With a port chosen in the settings, the picture stays on that port.</p>
             <h3 id="hdmi-4k" data-keywords="4k60 3840 2160 uhd hdmi 2.0 cable black">4K at 60 Hz</h3>
             <p>If the screen can do 4K (3840 × 2160) at 50 or 60 Hz, those modes are listed too. Automatic still uses 1080p.</p>
-            <div class="callout warn"><svg class="icon"><use href="#i-warn"/></svg><div><span class="ct">4K60 needs two things</span><ul><li>The <strong>HDMI0</strong> port, next to the USB-C port. The other port can't do it.</li><li>A <strong>high-speed (HDMI 2.0) cable</strong>.</li></ul><p><strong>Black picture after choosing a 4K mode?</strong> Choose Automatic again and press Apply. If the picture does not come back, restart the Pi (System tab → <span class="ui">Reboot Pi</span>).</p></div></div>
+            <div class="callout warn"><svg class="icon"><use href="#i-warn"/></svg><div><span class="ct">4K60 needs two things</span><ul><li>The <strong>HDMI0</strong> port, next to the USB-C port. The other port can't do it.</li><li>A <strong>high-speed (HDMI 2.0) cable</strong>.</li></ul><p><strong>Black picture after choosing a 4K mode?</strong> After you apply a 4K60 mode, the console asks <span class="ui">Keep this mode?</span> for 15 seconds. If you cannot see the picture, just wait: the previous mode comes back by itself (or tap <span class="ui">Go back</span>). The Pi also goes back after 20 seconds if nobody answers, even when the page was closed meanwhile. If the picture still does not come back, restart the Pi (System tab → <span class="ui">Reboot Pi</span>).</p></div></div>
             <h3 id="hdmi-stretch" data-keywords="aspect ratio 4:3 16:9 black bars oval">Stretch to fill the screen</h3>
             <p>Normally a picture is shown in its own shape, so a 4:3 picture (many action cameras, or the goggles in 4:3 mode) gets black bars at the sides of a 16:9 screen. The two stretch switches pull it over the whole screen instead; round things then look slightly oval. Both are off by default and the speed is the same either way. Switching the live one restarts the live picture once.</p>
             <p>The Pi's display chip cannot stretch every live picture size. Such a picture stays unstretched, after a brief flicker when it starts.</p>
@@ -452,12 +498,15 @@
               <div class="card"><h4><svg class="icon"><use href="#i-clip"/></svg>Save last 30 seconds now</h4><p>For a moment you didn't plan to record and the signal never dropped. Works whether the crash buffer is on or off.</p></div>
             </div>
             <h3 id="rec-long">Long flights</h3>
-            <p>With auto-record, a long flight is saved in parts (<code>flight-…-2.h264</code> and so on) when the Pi's memory fills up. All parts of one flight count as one of the 5 kept flights. Switching the Pi off waits until a copy has finished.</p>
+            <p><span class="ui">Replay on TV</span> (next to <span class="ui">Save last 30 seconds now</span>) saves the last half minute and plays it on the screen straight away, for the people standing around who want to see it again. It is not available while a live picture is running, so it can never blank the screen in the middle of a flight. The replays are kept as small clips named <code>replay-…</code> in the Recordings list; only the newest two are kept. <span class="ui">Stop</span> in the player on the Videos tab, or a button set to <em>Stop the replay or USB video</em>, brings the idle screen back.</p>
+            <p>With auto-record, a flight is saved in parts of about a minute (<code>flight-…-2.mp4</code> and so on), or sooner when the Pi's memory fills up. So if the power is cut without shutting down, about the last minute of the flight is lost, and the earlier parts are already on the card. All parts of one flight count as one of the 5 kept flights. Switching the Pi off waits until a copy has finished.</p>
             <h3 id="rec-where">Where do recordings go?</h3>
             <p>By default to the SD card. Switch on <span class="ui">Record to USB drive instead of SD card</span> and plug a USB stick or drive into a USB-A port to save there instead: handy for long sessions, or to take the footage home on the stick. Without a drive plugged in, recordings stay on the SD card.</p>
             <div class="callout warn"><svg class="icon"><use href="#i-warn"/></svg><div><span class="ct">Card full</span><p>With less than 2 GB free on the SD card, recording stops on its own and the console shows <span class="ui">Storage is full; recording stopped</span>. After the goggles' picture ends, the screen shows an “SD card full” notice (it never interrupts a live picture for that). Delete some recordings under <strong>Videos</strong>.</p></div></div>
             <h3 id="rec-download">Download, play, delete</h3>
-            <p>The <strong>Recordings</strong> list on the Videos tab shows every file with a thumbnail. You can download it (big files stream straight from the card, and a broken download can continue), play it on the screen with <span class="ui">Play on HDMI</span>, or delete it (the console asks first).</p>
+            <p>The <strong>Recordings</strong> list on the Videos tab shows every file with a thumbnail. You can download it with <span class="ui">Download MP4</span> (plays on a phone and in a chat), <span class="ui">Share</span> it straight from your phone to a chat app (phones only, clips up to 150 MB), play it on the screen with <span class="ui">Play on HDMI</span>, or delete it (the console asks first).</p>
+            <p>Every recording is saved as an <strong>MP4</strong>, so it plays on a phone, in a chat and on a computer, and you can skip through it on the screen too. Nothing is re-encoded, so the quality is the same as the picture the goggles sent. A picture of 1080p or less that the goggles label "level 5.2" is relabelled 4.2, because phones refuse 5.2. The speed follows the camera's frame rate, which the Pi measures while the picture arrives. Big files stream straight from the card, and a broken download can continue.</p>
+            <p>A <em>manual</em> recording is written as a raw stream while it runs, so cutting the power loses nothing, and becomes an MP4 when you stop it (a long one takes a moment). If the power was cut during it, or an MP4 cannot be made, the file stays as a raw <code>.h264</code>; the small link <span class="ui">raw .h264</span> downloads it as it is, <span class="ui">Download MP4</span> makes an MP4 of it (the Pi copies the whole file: a short clip takes a few seconds, several gigabytes a minute or more). A raw file cannot be skipped through on the screen, and recordings from before 0.3.54 are raw files. A recording from before the Pi measured the frame rate is made at 30 frames per second, which plays too slowly if the camera ran at 60.</p>
           </section>
 
           <section class="doc" id="usb" data-group="Using it" data-keywords="usb stick drive action camera dji action player playback slow motion speed fat exfat ntfs mp4 mov">
@@ -477,25 +526,36 @@
             <p>Most common action cameras and formats work, but not every model has been tested. If a video doesn't show up or doesn't play cleanly, that's a known risk of this experimental feature.</p>
           </section>
 
-          <section class="doc" id="stream" data-group="Using it" data-keywords="spectators watch phone browser qr code watch.html high low quality viewers">
+          <section class="doc" id="stream" data-group="Using it" data-keywords="spectators watch phone browser qr code watch.html original reduced quality viewers tv screen beside full screen">
             <div class="doc-head"><span class="icon-badge"><svg class="icon"><use href="#i-stream"/></svg></span><h2>Spectator stream <span class="tag">experimental</span></h2></div>
             <p class="where">Where: <b>Live</b> tab › <b>Spectator stream</b></p>
             <p class="lead">People standing around watch the live picture on their own phone, in a plain browser, over the Pi's Wi-Fi.</p>
-            <p>This is completely separate from the link you fly with; switching it on or off never affects your flight or the HDMI screen. Spectators see the picture with a delay of a second or two. It's off by default.</p>
-            <h3 id="stream-quality">High or low quality?</h3>
+            <p>This is completely separate from the link you fly with; switching it on or off never affects your flight, and <em>Original</em> never affects the HDMI screen either (<em>Reduced</em> can, see below). Spectators see the picture with a delay of a second or two. It's off by default.</p>
+            <h3 id="stream-quality">Original or reduced?</h3>
             <div class="grid-2">
-              <div class="card"><h4>High quality</h4><p>The original goggles picture, close to what the HDMI screen shows. Realistic for <strong>one or two</strong> viewers at once.</p></div>
-              <div class="card"><h4>Low quality</h4><p>Smaller and a bit softer, but noticeably <strong>more viewers</strong> can watch at the same time.</p></div>
+              <div class="card"><h4>Original</h4><p>The original goggles picture, close to what the HDMI screen shows. Realistic for <strong>one or two</strong> viewers at once.</p></div>
+              <div class="card"><h4>Reduced</h4><p>Smaller and a bit softer, but noticeably <strong>more viewers</strong> can watch at the same time. The Pi does extra work for it, so it can disturb the picture on the TV.</p></div>
             </div>
-            <p>Only one of the two runs at a time; switching one on turns the other off. The Pi's Wi-Fi radio is the real limit, and it is shared by all viewers and the console itself.</p>
+            <p>One switch turns the stream on or off, and the quality choice next to it picks which of the two it is. The panel also shows how many people are watching. The Pi's Wi-Fi radio is the real limit, and it is shared by all viewers and the console itself.</p>
+            <p>The page tells spectators what is going on: <em>The stream is switched off</em>, <em>Waiting for the pilot's picture</em> (it starts by itself once the goggles send), or the live picture with a red LIVE mark and a Fullscreen button. A bystander can no longer mistake a pilot who has not taken off yet for a broken page.</p>
             <h3 id="stream-watch">How do spectators watch?</h3>
             <ol class="steps">
               <li>Tap <span class="ui">Show QR codes for spectators</span>. The screen shows two codes.</li>
               <li>The first code joins the Pi's Wi-Fi (it contains the current network name and password).</li>
               <li>The second opens the stream page <code>/watch.html</code>. Nothing to install.</li>
             </ol>
-            <p>Their phone may say the Wi-Fi has no internet; that's expected. The first time, the browser warns that the connection isn't private: <span class="ui">Advanced</span>, then <span class="ui">Proceed</span>.</p>
+            <p>Their phone may say the Wi-Fi has no internet; that's expected. The stream page opens over plain <code>http://</code>, so spectators do not get a certificate warning (only the console itself uses the Pi's own certificate).</p>
             <div class="callout tip"><svg class="icon"><use href="#i-tip"/></svg><div><p>The stream page never asks for the console password, so you can share it with anyone without giving them control.</p></div></div>
+            <h3 id="stream-tv-qr">QR codes on the TV</h3>
+            <p>Instead of passing your phone around, let the TV show the two codes to everyone standing in front of it: switch on <span class="ui">Show on the TV</span> under <span class="ui">QR codes on the TV</span> and pick a layout.</p>
+            <div class="grid-2">
+              <div class="card"><h4>Beside the picture</h4><p>The live picture gets a bit smaller and moves to the left; the codes stand in a strip at the right. You keep watching the flight on the TV.</p></div>
+              <div class="card"><h4>Full screen</h4><p>The codes fill the whole TV, big enough to scan from further away. The TV stops showing the live picture until you switch the codes off.</p></div>
+            </div>
+            <p>When you switch the codes on or off or change the layout, the TV's picture restarts for about a second. The goggles, the recording and the spectators' phones are not affected.</p>
+            <p>If the Pi has joined another Wi-Fi instead of its own, the TV shows only the code for the stream page; spectators join that same Wi-Fi themselves. Nothing is shown when no screen is on the Pi's HDMI port.</p>
+            <div class="callout warn"><svg class="icon"><use href="#i-warn"/></svg><div><span class="ct">The password is on the screen</span><p>With the Pi's own Wi-Fi, the TV shows its <strong>name and password</strong> in plain text, readable for everyone in the room. Use it where that is fine.</p></div></div>
+            <p>The codes only appear when you switch them on, never by themselves, and they are off again after the Pi or the service restarts.</p>
           </section>
 
           <!-- ============================== HARDWARE ============================== -->
@@ -504,37 +564,39 @@
           <section class="doc" id="hardware" data-group="Hardware &amp; wiring" data-keywords="beeper buzzer piezo led leds status button shutdown gpio pins bcm settings">
             <div class="doc-head"><span class="icon-badge"><svg class="icon"><use href="#i-chip"/></svg></span><h2>Beeper, LEDs &amp; buttons</h2></div>
             <p class="where">Where: <b>Settings</b> › <b>Beeper, LEDs &amp; buttons</b></p>
-            <p class="lead">All optional. If you wired up a beeper, status LEDs or buttons, tell the Pi here which pins they're on, or switch each one off if you don't have it.</p>
+            <p class="lead">All optional. A new Pi has nothing connected here. If you wired up a beeper, status LEDs or buttons, tell the Pi which pins they're on: choose <span class="ui">NuclearHazard V5 hat</span> for the hat and its usual pins, or <span class="ui">My own wiring</span> to set each pin yourself.</p>
             <div class="callout warn"><svg class="icon"><use href="#i-warn"/></svg><div><span class="ct">Numbers are GPIO numbers</span><p>Every number in this panel is a <strong>GPIO (BCM) number</strong>, not the physical pin number on the header. See the <a href="#gpio-pinout">pin diagram</a>: “GPIO 17” is physical pin 11.</p></div></div>
             <div class="anatomy">
               <div class="mock" role="img" aria-label="Drawing of the Beeper, LEDs and buttons panel with numbered parts">
                 <div class="m-head"><span class="m-badge"><svg class="icon"><use href="#i-chip"/></svg></span>Beeper, LEDs &amp; buttons<span class="m-q">?</span></div>
                 <div class="m-fields">
-                  <span class="m-toggle"><i class="co">1</i><span class="m-sw on"></span>Piezo beeper on GPIO</span><span class="m-input">6</span>
-                  <span class="m-toggle"><i class="co">2</i><span class="m-sw on"></span>Shutdown button on GPIO</span><span class="m-input">19</span>
-                  <span class="m-toggle"><i class="co">3</i><span class="m-sw on"></span>Goggles LED on GPIO</span><span class="m-input">17</span>
+                  <span class="m-toggle"><i class="co">1</i>Board</span><span class="m-select"><span>NuclearHazard V5 hat</span></span>
+                  <span class="m-toggle"><i class="co">2</i><span class="m-sw on"></span>Piezo beeper on GPIO</span><span class="m-input">6</span>
+                  <span class="m-toggle"><i class="co">3</i><span class="m-sw on"></span>Shutdown button on GPIO</span><span class="m-input">19</span>
+                  <span class="m-toggle"><i class="co">4</i><span class="m-sw on"></span>Goggles LED on GPIO</span><span class="m-input">17</span>
                   <span class="m-toggle"><span class="m-sw on" style="margin-left:28px"></span>Video LED on GPIO</span><span class="m-input">23</span>
                   <span class="m-toggle"><span class="m-sw on" style="margin-left:28px"></span>HDMI LED on GPIO</span><span class="m-input">24</span>
                 </div>
                 <div class="m-sub">Extra buttons</div>
-                <div class="m-row" style="margin:2px 0"><i class="co">4</i><span class="m-help" style="margin:0">GPIO · action · hold time</span></div>
+                <div class="m-row" style="margin:2px 0"><i class="co">5</i><span class="m-help" style="margin:0">GPIO · action · hold time</span></div>
                 <div class="m-brow"><span class="m-input">3</span><span class="m-select"><span>Shut down the Pi</span></span><span class="m-select"><span>Hold 2 s</span></span><span class="m-btn"><svg class="icon"><use href="#i-trash"/></svg></span></div>
                 <div class="m-brow"><span class="m-input">26</span><span class="m-select"><span>Save the last 30 seconds</span></span><span class="m-select"><span>Tap</span></span><span class="m-btn"><svg class="icon"><use href="#i-trash"/></svg></span></div>
-                <div class="m-row"><i class="co">5</i><span class="m-btn">Add a button</span><span class="m-btn">Add power button (GPIO 3)</span></div>
-                <div class="m-row"><i class="co">6</i><span class="m-toggle"><span class="m-sw"></span>Beep every 5 seconds until the clock is synced</span></div>
-                <div class="m-row"><i class="co">7</i><span class="m-btn"><svg class="icon"><use href="#i-check"/></svg>Apply</span><span class="m-btn"><svg class="icon"><use href="#i-bell"/></svg>Test buzzer</span></div>
+                <div class="m-row"><i class="co">6</i><span class="m-btn">Add a button</span><span class="m-btn">Add power button (GPIO 3)</span></div>
+                <div class="m-row"><i class="co">7</i><span class="m-toggle"><span class="m-sw"></span>Beep every 5 seconds until the clock is synced</span></div>
+                <div class="m-row"><i class="co">8</i><span class="m-btn"><svg class="icon"><use href="#i-check"/></svg>Apply</span><span class="m-btn"><svg class="icon"><use href="#i-bell"/></svg>Test buzzer</span></div>
               </div>
               <ol class="callouts">
-                <li><i class="co">1</i><span><strong>Piezo beeper</strong> (default GPIO 6 = pin 31). Switch off if you have none.</span></li>
-                <li><i class="co">2</i><span><strong>Shutdown button</strong> (default GPIO 19 = pin 35), made for the NuclearHazard V5 hat.</span></li>
-                <li><i class="co">3</i><span><strong>Three status LEDs:</strong> goggles (GPIO 17 = pin 11), video (GPIO 23 = pin 16), HDMI (GPIO 24 = pin 18).</span></li>
-                <li><i class="co">4</i><span><strong>Extra buttons:</strong> one row per button: its GPIO, what it does, how long to hold. The bin removes it. <a href="#extra-buttons">Details</a></span></li>
-                <li><i class="co">5</i><span><span class="ui">Add a button</span> adds a row (up to 4). <span class="ui">Add power button (GPIO 3)</span> adds GPIO 3 → shut down, 2 s hold. <a href="#power-button">Why GPIO 3?</a></span></li>
-                <li><i class="co">6</i><span><strong>Clock reminder:</strong> beeps until the Pi's clock is set.</span></li>
-                <li><i class="co">7</i><span><span class="ui">Apply</span> saves. <span class="ui">Test buzzer</span> plays a short beep; it works once the beeper pin is applied.</span></li>
+                <li><i class="co">1</i><span><strong>Board:</strong> <span class="ui">Nothing connected</span> (a new Pi), <span class="ui">NuclearHazard V5 hat</span> (fills in the pins below) or <span class="ui">My own wiring</span>. Only the beeper, the shutdown button and the LEDs change; the extra buttons stay as they are.</span></li>
+                <li><i class="co">2</i><span><strong>Piezo beeper</strong> (hat: GPIO 6 = pin 31). Switch off if you have none.</span></li>
+                <li><i class="co">3</i><span><strong>Shutdown button</strong> (hat: GPIO 19 = pin 35), the hat's own button.</span></li>
+                <li><i class="co">4</i><span><strong>Three status LEDs:</strong> goggles (GPIO 17 = pin 11), video (GPIO 23 = pin 16), HDMI (GPIO 24 = pin 18).</span></li>
+                <li><i class="co">5</i><span><strong>Extra buttons:</strong> one row per button: its GPIO, what it does, how long to hold. The bin removes it. <a href="#extra-buttons">Details</a></span></li>
+                <li><i class="co">6</i><span><span class="ui">Add a button</span> adds a row (up to 4). <span class="ui">Add power button (GPIO 3)</span> adds GPIO 3 → shut down, 2 s hold. <a href="#power-button">Why GPIO 3?</a></span></li>
+                <li><i class="co">7</i><span><strong>Clock reminder:</strong> beeps until the Pi's clock is set.</span></li>
+                <li><i class="co">8</i><span><span class="ui">Apply</span> saves. <span class="ui">Test buzzer</span> plays a short beep; it works once the beeper pin is applied.</span></li>
               </ol>
             </div>
-            <h3 id="hw-defaults">The default pins at a glance</h3>
+            <h3 id="hw-defaults">The pins of the hat at a glance</h3>
             <div class="table-wrap">
               <table>
                 <thead><tr><th>Part</th><th>Type in the console</th><th>Physical pin</th><th>A GND pin nearby</th></tr></thead>
@@ -748,7 +810,7 @@
               <figcaption>Example with GPIO 26: its pin 37 and the GND pin 39 are next to each other at the bottom left of the header.</figcaption>
             </figure>
             <p>Buttons need <strong>no resistor</strong>: the pin is held “high” inside the Pi, and pressing the button connects it to GND. Use a <strong>momentary</strong> switch (springs back when released), not a latching on/off switch.</p>
-            <p>The default <strong>shutdown button</strong> (GPIO 19, pin 35) is wired the same way, with GND on pin 34 or 39. GPIO 19 is the default because it matches the NuclearHazard V5 hat. For a button that can also <em>start</em> the Pi, see <a href="#power-button">Power button</a>.</p>
+            <p>The <strong>shutdown button</strong> of the hat (GPIO 19, pin 35) is wired the same way, with GND on pin 34 or 39. GPIO 19 is what <span class="ui">NuclearHazard V5 hat</span> sets, because it matches that hat. For a single switch that shuts the Pi down <em>and</em> starts it again, use <span class="ui">Add power button (GPIO 3)</span>: see <a href="#power-button">Power button</a>.</p>
           </section>
 
           <section class="doc" id="extra-buttons" data-group="Hardware &amp; wiring" data-keywords="extra buttons button action hold time tap reboot shutdown save clip record script restart receiver button-scripts">
@@ -772,11 +834,17 @@
                   <tr><td><strong>Save the last 30 seconds</strong></td><td>Tap</td></tr>
                   <tr><td><strong>Start / stop recording</strong></td><td>Tap</td></tr>
                   <tr><td><strong>Restart the receiver</strong></td><td>Hold 1 s</td></tr>
+                  <tr><td><strong>Replay the last 30 seconds on the screen</strong></td><td>Tap</td></tr>
+                  <tr><td><strong>Spectator stream on / off</strong></td><td>Tap</td></tr>
+                  <tr><td><strong>Stop the replay or USB video</strong></td><td>Tap</td></tr>
+                  <tr><td><strong>Next idle screen</strong></td><td>Tap</td></tr>
                   <tr><td><strong>Run a script</strong></td><td>Tap</td></tr>
+                  <tr><td><strong>Reset the passwords</strong></td><td>Hold 10 s (fixed)</td></tr>
                 </tbody>
               </table>
             </div>
-            <p>The <strong>hold time</strong> can be changed for every button: <strong>Tap</strong>, or hold for <strong>1, 2, 3 or 5 seconds</strong>. Shut down and reboot start with 2 seconds so that a knock in your bag doesn't switch the Pi off.</p>
+            <p><strong>You hear whether it counted.</strong> With a beeper wired up, an action that was done gives two quick rising notes, one that was refused (nothing to replay yet, a live picture is running, an update is installing) gives two low notes. When a whole flight or a crash clip has reached the card, three rising notes tell you it is safe to cut the power.</p>
+            <p>The <strong>hold time</strong> can be changed for every button: <strong>Tap</strong>, or hold for <strong>1, 2, 3, 5 or 10 seconds</strong>. Shut down and reboot start with 2 seconds so that a knock in your bag doesn't switch the Pi off. <span class="ui">Reset the passwords</span> always needs <strong>10 seconds</strong>; you cannot change that. <a href="#password-reset-button">What it does</a></p>
             <div class="callout example"><svg class="icon"><use href="#i-example"/></svg><div><span class="ct">Example: a “clip” button on the case</span><p>Push button between pin 37 (GPIO 26) and pin 39 (GND). In the console: <span class="ui">Add a button</span>, GPIO <strong>26</strong>, <span class="ui">Save the last 30 seconds</span>, <span class="ui">Tap</span>, <span class="ui">Apply</span>. Press it after a great line and the last half-minute is saved.</p></div></div>
             <h3 id="buttons-scripts" data-keywords="script shell sh file executable chmod ssh root">Running your own script</h3>
             <p>A button with <span class="ui">Run a script</span> runs a file of your own. The console only lets you type the file's <strong>name</strong>; you have to put the file onto the Pi yourself, over SSH or the <a href="#terminal">terminal</a>, into the folder <code>/var/lib/dji-hdmi/button-scripts/</code>, and make it executable. It runs as the Pi's administrator (root) and is stopped after 60 seconds.</p>
@@ -873,20 +941,59 @@ chmod +x /var/lib/dji-hdmi/button-scripts/wifi-restart.sh</code></pre>
             <p>Is the Pi getting hot? The temperature is on the System tab and in the <a href="#graphs">graphs</a>; 75 °C or more is shown as a warning.</p>
           </section>
 
+          <section class="doc" id="touch-panel" data-group="Hardware &amp; wiring" data-keywords="touch screen touchscreen panel display dsi ribbon waveshare official 7 inch 4.3 inch 800x480 1024x600 browser chromium display server keyboard on-screen qwertz qwerty umlaut size swipe tabs">
+            <div class="doc-head"><span class="icon-badge"><svg class="icon"><use href="#i-touch"/></svg></span><h2>Touch screen (DSI)</h2></div>
+            <p class="where">Where: <b>Settings</b> › <b>Touch screen</b></p>
+            <p class="lead">A small touch screen on the Pi's ribbon-cable port (DSI) shows the same console as your phone. Tap and swipe it like a phone: no phone needed to change settings at the field.</p>
+            <ol class="steps">
+              <li><strong>Connect the screen</strong> to the Pi's DSI port (the ribbon connector between the HDMI ports and the audio jack) while the Pi is off, and power it as its maker says.</li>
+              <li><strong>Switch the Pi on.</strong> The screen first shows the start-up text, then the ungoggled logo with "Starting the web interface…", then the console. This takes a few seconds after the Pi has booted.</li>
+              <li><strong>Use it.</strong> Tap to press, drag up and down to scroll; a flick keeps it gliding, a tap stops it. The tabs are at the bottom; a quick swipe to the left or right goes to the next or previous tab (Live, Videos, Settings, System, in that order, not past the ends). Hold your finger on a word in a text field to select it (Cut, Copy, Paste).</li>
+            </ol>
+            <h3 id="touch-panel-switch">The switch and the size</h3>
+            <p><strong>Show the web interface on the touch screen</strong> is on from the start; without a screen on the DSI port it does nothing. Switched off, the screen shows the Pi's text console again. If you switch it off <em>on the touch screen itself</em>, you can only switch it on again from a phone.</p>
+            <p><strong>Small, Normal, Large, Huge</strong> set how big everything is drawn. A 4.3" screen usually wants <em>Normal</em> or <em>Large</em>, a 7" one <em>Small</em> or <em>Normal</em>. After a change the screen needs a few seconds to come back.</p>
+            <p><strong>Restart the touch screen</strong> starts its software again, for when the screen seems stuck.</p>
+            <h3 id="touch-panel-keyboard">The on-screen keyboard</h3>
+            <p>Tap a text field (Wi-Fi name, a password) and a keyboard comes up at the bottom; the field moves above it.</p>
+            <ul>
+              <li><strong>Globe key (DE / EN)</strong>: German keyboard (QWERTZ with ä, ö, ü and ß) or English (QWERTY). The screen remembers your choice.</li>
+              <li><strong>Arrow up</strong>: capital letter for the next key; tap it twice for all capitals, a third time to stop.</li>
+              <li><strong>?123</strong>: digits and every symbol (! " # $ % &amp; ' ( ) * + , - . / : ; &lt; = &gt; ? @ [ \ ] ^ _ ` { | } ~), so any Wi-Fi password can be typed. <strong>ABC</strong> goes back.</li>
+              <li><strong>Delete</strong> removes one character; hold it to keep deleting.</li>
+              <li><strong>Enter</strong> confirms the form, like the Enter key on a computer. The key with the keyboard and the arrow down puts the keyboard away; so does a tap anywhere else.</li>
+            </ul>
+            <h3 id="touch-panel-browser">The software it needs</h3>
+            <p>The touch screen shows the console with a browser (Chromium) and a small display server (Xorg) that run on the Pi. New SD-card images have both. A Pi that was only updated may not: the screen then says <em>"Touch screen found. Install its software from a phone"</em>, and Settings › Touch screen says what is missing.</p>
+            <ol class="steps">
+              <li>On your phone, connect the Pi to a Wi-Fi <strong>with internet</strong>: <a href="#wifi">Settings › Wi-Fi</a>, join a network (your phone's hotspot works).</li>
+              <li>Open <strong>Settings › Touch screen</strong> and tap <strong>Install the touch screen software</strong>. With the browser it downloads about 180 MB and needs about 420 MB of room on the SD card (the display server alone: about 8 MB and 20 MB); a few minutes on a good connection.</li>
+              <li>When it says <em>"The touch screen software is installed"</em>, the touch screen starts by itself. Go back to the Pi's own Wi-Fi if you like.</li>
+            </ol>
+            <div class="callout note"><svg class="icon"><use href="#i-note"/></svg><div><span class="ct">The live picture comes first</span><p>The touch screen never touches the HDMI picture. Its browser runs at low priority, may use at most one of the Pi's four cores while a live picture runs, and is stopped when the Pi runs short of memory; it comes back by itself once there is room. On a Pi with 1 GB it may stay paused.</p></div></div>
+            <h3 id="touch-panel-limits">What it cannot do</h3>
+            <ul>
+              <li>Downloads (recordings, diagnostics, the settings file) and choosing files (idle-screen pictures, update files) need a phone or computer. The screen says so when you tap them.</li>
+              <li>The spectator page opens on phones only. Help pages (the <strong>?</strong>) open on the screen, with a <strong>Close</strong> button.</li>
+              <li>The screen is not turned when its picture is upside down; turn the screen. Panels whose touch does not line up with the picture are not supported yet.</li>
+            </ul>
+            <p>Tested with the Waveshare 4.3" DSI panel (800 × 480). Other DSI panels the Pi detects by itself (the official 7" screen, 1024 × 600 panels) should work the same way.</p>
+          </section>
+
           <!-- ============================== NETWORK ============================== -->
           <h2 class="group-title" id="group-network">Network &amp; access</h2>
 
           <section class="doc" id="wifi" data-group="Network &amp; access" data-keywords="wifi wi-fi wlan access point hotspot ssid network name password join existing network scan ungoggled.local ip fallback 5 ghz channel">
             <div class="doc-head"><span class="icon-badge"><svg class="icon"><use href="#i-wifi"/></svg></span><h2>Wi-Fi</h2></div>
-            <p class="where">Where: <b>Settings</b> › <b>Wi-Fi access point</b></p>
+            <p class="where">Where: <b>Settings</b> › <b>Wi-Fi</b></p>
             <p class="lead">The Pi makes its own Wi-Fi network, so you can reach the console and spectators can watch. It doesn't need your home or field Wi-Fi at all.</p>
             <h3 id="wifi-ap">Changing the network name and password</h3>
-            <p>Enter a new <strong>SSID</strong> (network name, up to 32 characters) and a <strong>New password</strong> (8 to 63 characters), then tap <span class="ui">Apply Wi-Fi</span>. The change applies right away, so your phone loses the connection: join the network again with the new name and password. The HDMI picture keeps running meanwhile.</p>
+            <p>Enter a new <strong>SSID</strong> (network name, up to 32 characters). To change the password too, enter a <strong>New password</strong> (8 to 63 characters); <strong>leave it empty to keep the current one</strong>. Then tap <span class="ui">Apply Wi-Fi</span>. While the Wi-Fi still has the standard password, the Live tab reminds you once to change it (<span class="ui">Not now</span> hides the reminder). The change applies right away, so your phone loses the connection: join the network again with the new name and password. The HDMI picture keeps running meanwhile.</p>
             <div class="callout warn"><svg class="icon"><use href="#i-warn"/></svg><div><p>A fresh SD card uses <strong>ungoggled</strong> / <strong>ungoggled</strong>, which everyone can look up. Change it before you take the Pi to a busy field. The Pi's own network uses 5 GHz.</p></div></div>
             <h3 id="wifi-join" data-keywords="join home network client station">Joining an existing Wi-Fi network instead</h3>
             <p>Useful for a Pi that stays put as a review station at home or at the club.</p>
             <ol class="steps">
-              <li>Under <strong>Join an existing Wi-Fi network</strong>, tap <span class="ui">Scan for networks</span> and pick one, or type its name.</li>
+              <li>Under <strong>Join another Wi-Fi network</strong>, tap <span class="ui">Scan for networks</span> and tap a network in the list. For a network that is not listed (a hidden one), choose <span class="ui">Other network…</span> and type its name.</li>
               <li>Enter its password (leave it empty for an open network) and join.</li>
               <li>The Pi switches off its own network and joins that one. Connect your phone to that same network too.</li>
               <li>Find the Pi at <code>ungoggled.local</code>, or read its address off the HDMI screen.</li>
@@ -917,6 +1024,14 @@ chmod +x /var/lib/dji-hdmi/button-scripts/wifi-restart.sh</code></pre>
               <li class="ok"><b>Done.</b> While starting, the Pi removes the console password, sets SSH/root back to <code>ungoggled</code> and deletes the file. The next visit to the console asks for a new password, like the very first time.</li>
             </ol>
             <div class="callout note"><svg class="icon"><use href="#i-note"/></svg><div><p>If the console refuses every login with a message pointing to this reset, the password file on the Pi is damaged. The same reset fixes it.</p></div></div>
+            <h3 id="password-reset-button" data-keywords="forgot forgotten reset button hold ten seconds gpio wifi password factory">Forgot it in the field? A button can do the reset</h3>
+            <p>If you wired an <a href="#extra-buttons">extra button</a> and gave it the action <span class="ui">Reset the passwords</span>, holding it for <strong>10 seconds</strong> does the same as the file on the SD card, without taking the card out:</p>
+            <ul>
+              <li>the console password is removed (the next visit asks for a new one),</li>
+              <li>the SSH/root password goes back to <code>ungoggled</code>,</li>
+              <li>the Pi's Wi-Fi gets its factory name and password again: <code>ungoggled</code> and <code>ungoggled</code>. It restarts, so your phone has to join it again.</li>
+            </ul>
+            <p>You hear one long low note and three short high ones when it is done. It is <strong>off</strong> until you set up such a button on purpose, it is refused while an update installs, and every use is written to the <a href="#log">log</a>. Anyone who can hold a button on the Pi could also take the SD card out, so this opens no new door.</p>
           </section>
 
           <!-- ============================== SYSTEM ============================== -->
@@ -927,18 +1042,43 @@ chmod +x /var/lib/dji-hdmi/button-scripts/wifi-restart.sh</code></pre>
             <p class="where">Where: <b>System</b> tab › <b>System</b></p>
             <p class="lead">The Pi's clock, restarting and shutting down safely, and the diagnostics download.</p>
             <h3 id="clock">The clock</h3>
-            <p>The Pi has no battery-backed clock, so after a power cut it doesn't know the time. <strong>Opening the console sets it from your phone automatically.</strong> <span class="ui">Sync Time</span> does the same by hand. The time matters for the date and time of your recordings and of the log.</p>
+            <p>The Pi has no battery-backed clock, so after a power cut it doesn't know the time. <strong>Opening the console sets it from your phone automatically.</strong> <span class="ui">Set it from this phone</span> (System tab) does the same by hand. The time matters for the date and time of your recordings and of the log.</p>
             <h3 id="power-actions">Reboot and shut down</h3>
             <p><span class="ui">Reboot Pi</span> and <span class="ui">Shut down Pi</span> both ask before they do anything. Shut the Pi down before pulling the power when you can; a <a href="#power-button">power button</a> can do it without the phone.</p>
             <h3 id="reboot-pending">“Restart the Pi once to finish the last update”</h3>
             <p>Some updates also improve how the Pi itself starts up, for example keeping the video chip fast enough for large action-cam clips. Those parts only switch on the next time the Pi starts. Until then everything works exactly as before, so there's no rush: restart it when it suits you (never mid-flight) with <span class="ui">Reboot Pi</span>, or it simply happens the next time you power the Pi up. The message goes away once the Pi is back up.</p>
+            <h3 id="settings-backup">Keep your settings: export and import</h3>
+            <p>A fresh SD-card image starts with the default settings. <span class="ui">Export settings</span> (System tab) saves yours as a small file, <code>ungoggled-settings.json</code>; it holds no passwords. After flashing, or on a second Pi, <span class="ui">Import settings</span> reads it back. Settings that are not in the file go back to their default. What does not fit this version of ungoggled (a setting that is gone, a value out of range, an idle picture that is not on this Pi) is left at its default too, and the list shown after the import says which. Wi-Fi name and password, the control password and the idle pictures are not part of it.</p>
             <h3 id="download-diagnostics">Download diagnostics</h3>
             <p>Having a problem? <span class="ui">Download diagnostics</span> gathers the log and system information into one file you can download, even on your phone, and send along when asking for help. Nothing is uploaded anywhere on its own. What's inside: see <a href="#log">Log &amp; diagnostics</a>.</p>
           </section>
 
+          <section class="doc" id="health" data-group="System &amp; upkeep" data-keywords="health check ok problem power supply under-voltage temperature heat sd card full errors worn card read-only clock power cut shutdown mpv wifi before the field">
+            <div class="doc-head"><span class="icon-badge"><svg class="icon"><use href="#i-chip"/></svg></span><h2>Pi health <span class="tag new">new</span></h2></div>
+            <p class="where">Where: <b>System</b> tab › <b>Pi health</b></p>
+            <p class="lead">Is the box OK before you drive to the field? One row per fact the Pi can state for certain. A green dot is fine, amber means <em>check it</em>, red is a real problem, grey is just information.</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Row</th><th>What it says</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>Power supply</strong></td><td>Red while the Pi reports under-voltage; amber if it happened since the Pi started. A weak supply is the usual cause of random USB drops. See <a href="#faq-power">Power supply too weak</a>.</td></tr>
+                  <tr><td><strong>Temperature</strong></td><td>Amber from 70 °C, red from 80 °C (the Pi slows itself down there).</td></tr>
+                  <tr><td><strong>SD card space</strong></td><td>Amber below 3 GB free, red below 1 GB. Recording stops below 2 GB.</td></tr>
+                  <tr><td><strong>Card size</strong></td><td>Amber if the system uses much less than the whole card: the first start did not finish growing it.</td></tr>
+                  <tr><td><strong>Card health</strong></td><td>Red if the system is mounted read-only; amber if the kernel logged I/O errors on the card. A worn or loose card is likely: copy your recordings off and replace it. Errors of the Wi-Fi chip are not counted.</td></tr>
+                  <tr><td><strong>Earlier starts</strong></td><td>How many of the last starts ended without a shutdown. Only information: pulling the battery is normal here, but a shutdown protects the card.</td></tr>
+                  <tr><td><strong>Clock</strong>, <strong>Software</strong></td><td>Whether the time was set, the version, and amber when an update still needs <a href="#reboot-pending">one restart</a>.</td></tr>
+                  <tr><td><strong>Video player</strong>, <strong>Spectator stream</strong></td><td>Amber if mpv or a GStreamer plugin the stream needs is missing (a very old image).</td></tr>
+                  <tr><td><strong>Wi-Fi</strong></td><td>Own network and how many devices are on it, or the network the Pi has joined.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>The same rows are in the diagnostics download (<code>health.json</code>). The panel only reports; it never changes anything.</p>
+          </section>
+
           <section class="doc" id="graphs" data-group="System &amp; upkeep" data-keywords="graphs charts last 30 minutes temperature cpu ram memory bitrate frame rate fps ethernet sd card warning">
             <div class="doc-head"><span class="icon-badge"><svg class="icon"><use href="#i-chart"/></svg></span><h2>Graphs (last 30 minutes)</h2></div>
-            <p class="where">Where: <b>System</b> tab · switch groups in <b>Settings</b> › <b>Graphs</b></p>
+            <p class="where">Where: <b>System</b> tab · switch groups with the chips above the graphs</p>
             <p class="lead">Small graphs of the last half hour, so you can see what happened during the last flight.</p>
             <div class="table-wrap">
               <table>
@@ -952,16 +1092,16 @@ chmod +x /var/lib/dji-hdmi/button-scripts/wifi-restart.sh</code></pre>
               </table>
             </div>
             <p>Touch or hover over any graph to read the values at that moment from all of them at once; <span class="ui">Back to now</span> returns to the latest values. Shaded stretches had no live picture. Values past a warning level turn amber and are spelled out at the top. Wi-Fi at 40 Mbps or more is close to what the Pi's radio can carry, which mostly matters with spectators watching.</p>
-            <p><strong>Settings › Graphs</strong> switches whole groups on or off; that choice is remembered on each phone or computer separately. The history lives only in the Pi's memory, so it starts empty after a restart.</p>
+            <p>The chips above the graphs switch whole groups on or off; that choice is remembered on each phone or computer separately. The history lives only in the Pi's memory, so it starts empty after a restart.</p>
           </section>
 
           <section class="doc" id="terminal" data-group="System &amp; upkeep" data-keywords="terminal shell command line ssh root linux console keys">
             <div class="doc-head"><span class="icon-badge"><svg class="icon"><use href="#i-terminal"/></svg></span><h2>Terminal</h2></div>
-            <p class="where">Where: switch on in <b>Settings</b> › <b>Terminal</b> · open in <b>System</b> › <b>Terminal</b></p>
+            <p class="where">Where: <b>System</b> › <b>Terminal</b> (switch on and open)</p>
             <p class="lead">A command line on the Pi, right in the browser: for troubleshooting together with someone who knows Linux, without SSH.</p>
             <div class="callout warn"><svg class="icon"><use href="#i-warn"/></svg><div><p>It runs as the Pi's administrator (root), so a wrong command can break the installation. If you don't know what a command does, don't run it.</p></div></div>
             <h3 id="terminal-on">Switching it on</h3>
-            <p>It's off until you switch it on in Settings › Terminal. Switching it off again closes an open terminal immediately.</p>
+            <p>It's off until you switch it on in the Terminal panel on the System tab. Switching it off again closes an open terminal immediately.</p>
             <h3 id="terminal-limits">Safety limits</h3>
             <ul>
               <li>Every time you open it, it asks for the password again, even though you're logged in. Wrong guesses count towards the same lock-out as the login page.</li>
@@ -979,6 +1119,9 @@ chmod +x /var/lib/dji-hdmi/button-scripts/wifi-restart.sh</code></pre>
             <h3 id="updates-check">Checking for a new version</h3>
             <p>The line at the top says whether your phone can reach the update server right now: <strong>green</strong> means it can; <strong>amber</strong> means it can't (often because the phone is on the Pi's Wi-Fi without mobile data). It's checked automatically when you open the System tab; <span class="ui">Check for updates</span> checks again and <span class="ui">Release notes</span> shows what's new before you download anything.</p>
             <p>The download uses your phone's own mobile data, not the Pi, so it works out in the field. Once downloaded, install it right away or keep it ready to install later.</p>
+            <p>If the download fails, a plain link appears under the error: it saves the file with your phone's browser, and you choose it in the box below (see the next section). A damaged download is recognised right away and not sent to the Pi.</p>
+            <h3 id="updates-before">Before you install</h3>
+            <p>When an update is ready, the panel points out what speaks against installing right now: a <strong>live picture</strong> or a <strong>recording</strong> is running (the video pauses and a recording is stopped), the Pi reports a <strong>weak power supply</strong>, or the <strong>SD card is almost full</strong>. It is only advice, nothing is blocked. After the update the panel keeps a short list of what changed in the new version.</p>
             <h3 id="updates-file">Installing from a file</h3>
             <p>No connection? Get the release's <code>.update.tar.gz</code> file (smaller than 64 MiB) onto your phone or computer, choose it in the Software update panel or drag and drop it there. The video pauses during installation; settings that still fit the new version are kept.</p>
             <h3 id="updates-safety">What happens during an update</h3>
@@ -1028,6 +1171,27 @@ chmod +x /var/lib/dji-hdmi/button-scripts/wifi-restart.sh</code></pre>
               <li>A damaged settings file no longer stops the Pi from starting, and changing an unrelated setting no longer blanks the screen</li>
               <li>The Pi remembers the time across restarts, so the log and recordings carry the right date from the start; the goggles' clock is only set once the Pi's time is right</li>
               <li>More robust start-up and boot configuration (fan, restart notice, a lost config file), reboot works even after a failed update, and a hanging USB video can no longer slow the receiver down</li>
+              <li data-v="0.3.54">Test my goggles. On the Live tab and under Settings › Goggles. It goes through plugging in, the goggles' answer, the drone's picture, the screen and a steady picture, ticks each off as the Pi sees it, and ends with what to check.</li>
+              <li data-v="0.3.54">A warning for a weak power supply or heat. A red notice on the Live tab appears when the Pi's power supply is too weak or the Pi gets too hot, and the System tab remembers that it happened.</li>
+              <li data-v="0.3.54">A calmer spectator stream. The page opens without a certificate warning and says in plain words whether the stream is off, waiting for the pilot's picture or live. One switch, a quality choice and a counter of people watching; the reduced stream now steps back for the live picture.</li>
+              <li data-v="0.3.54">Auto-record saves a flight in parts. Parts of about a minute, so cutting the power loses about the last minute. The recording panels also show how much room is left on the SD card or USB drive.</li>
+              <li data-v="0.3.54">Export and import your settings. On the System tab: keep your settings across a new SD-card image, or copy them to a second Pi. An update now also keeps every setting by itself.</li>
+              <li data-v="0.3.54">Safer updates from the phone. Before installing, the panel warns about a running picture or recording, a weak power supply and a full card. A damaged download is noticed right away; if the download fails there is a plain link to save the file.</li>
+              <li data-v="0.3.54">Replay on TV, and more button actions. Replay on TV shows the last 30 seconds on the screen (button on the Live tab, or a GPIO button). Buttons can also switch the stream, stop playback or show the next idle screen, and the beeper tells you whether a press counted and when a flight has reached the card.</li>
+              <li data-v="0.3.54">Keep this 4K60 mode? A 4K60 mode asks for 15 seconds and goes back by itself if the screen stays black.</li>
+              <li data-v="0.3.54">Rename the Wi-Fi, tap a network. The Pi's Wi-Fi can be renamed without a new password, scanned networks are a tappable list, and the Live tab reminds you once to change the standard Wi-Fi password.</li>
+              <li data-v="0.3.54">A Pi health panel. Power supply, heat, card space and errors, clock and tools, with a green, amber or red dot per row, only for facts the Pi can state for certain.</li>
+              <li data-v="0.3.54">Recordings are MP4. Every recording is saved as an MP4: it plays on a phone and can be shared with the phone's share sheet, and on the TV the bar skips through it.</li>
+              <li data-v="0.3.54">The Live tab explains itself. In plain words, and a few switches moved to the panels they belong to (graphs, terminal).</li>
+              <li data-v="0.3.54">A new Pi shows how to connect. Until a console password is set, the screen shows two QR codes in place of the idle screen: join the Pi's Wi-Fi, and open the console. It goes away by itself once a password is set.</li>
+              <li data-v="0.3.54">Choose your board. A new Pi starts with no beeper, LEDs or hat button set; Settings › Beeper, LEDs &amp; buttons has a Board choice (nothing connected, NuclearHazard V5 hat, my own wiring). An updated Pi keeps the pins it had.</li>
+              <li data-v="0.3.54">Reset forgotten passwords with a button. A GPIO button held for 10 seconds resets the console password, SSH and the Pi's Wi-Fi to “ungoggled”, like the reset-password file but without taking the card out. Not set up by default.</li>
+              <li data-v="0.3.54">A tidier System tab. Pi health is a grid of tiles with an icon and a status each, the list of what changed in an update is a list of cards, and the buttons of the System panel are grouped (power, diagnostics, settings file, guided tour).</li>
+              <li data-v="0.3.54">News for every version you skipped. After an update the guided sheet tells what is new since the version your phone last saw, for up to the last five versions, not only for the newest one.</li>
+              <li data-v="0.3.54">QR codes on the TV. In the Spectator stream panel, switch on the codes for the TV: beside the live picture, or over the whole screen, so people standing around can scan them (join the Wi-Fi, open the stream page). Off again after a restart.</li>
+              <li data-v="0.3.54">The console on a touch screen. A touch screen on the Pi's ribbon-cable port (DSI) shows the console like a phone does: tap, scroll with sharp text, swipe sideways to the next tab, and type with its own keyboard (German or English, with every symbol a Wi-Fi password can hold). One switch and a size choice under Settings › Touch screen; the live picture on HDMI always comes first.</li>
+              <li data-v="0.3.54">The picture follows the monitor. With two monitors and the HDMI port on Automatic, unplugging the monitor with the picture moves the picture (and a playing video) to the other one. A monitor without the picture stays black instead of showing text.</li>
+              <!-- news:end -->
             </ul>
           </section>
 
@@ -1043,6 +1207,7 @@ chmod +x /var/lib/dji-hdmi/button-scripts/wifi-restart.sh</code></pre>
               <li>the Pi's own messages: USB events, under-voltage, SD-card errors,</li>
               <li>the list of starts (boots) of the Pi,</li>
               <li>which way each pair of goggles was remembered with,</li>
+              <li>a short count of the last 30 days (pictures, USB and HDMI drop-outs, power problems; the <a href="#goggles-test">goggles test</a> shows the same),</li>
               <li>the USB state.</li>
             </ul>
             <div class="callout example"><svg class="icon"><use href="#i-example"/></svg><div><span class="ct">Example</span><p>The picture froze during the third flight. At home, open the console, tap <span class="ui">Download diagnostics</span> and send the file to whoever helps you. It still shows when the goggles connected, which way they used, and when the picture stopped.</p></div></div>
@@ -1113,7 +1278,7 @@ journalctl _TRANSPORT=kernel        # the Pi's own messages</code></pre>
             <details class="faq" id="faq-login" data-keywords="cannot log in login fails wrong password forgot locked out">
               <summary>I can't log in</summary>
               <div class="faq-body"><dl>
-                <dt>Forgot the password</dt><dd>Reset it with an empty file named <code>reset-password</code> on the SD card: <a href="#password-reset">step by step</a>.</dd>
+                <dt>Forgot the password</dt><dd>Reset it with an empty file named <code>reset-password</code> on the SD card: <a href="#password-reset">step by step</a>. Or, with a button set up for it, hold that button for 10 seconds: <a href="#password-reset-button">how</a>.</dd>
                 <dt>“Locked”</dt><dd>After 5 wrong passwords in a row the device is locked out for 5 minutes. Wait, then try again.</dd>
                 <dt>Every login is refused with a hint about the reset</dt><dd>The password file is damaged; the <a href="#password-reset">same reset</a> fixes it.</dd>
                 <dt>Logged out suddenly</dt><dd>Normal after an update, a restart of the Pi, or a password change on another device.</dd>
@@ -1133,7 +1298,17 @@ journalctl _TRANSPORT=kernel        # the Pi's own messages</code></pre>
               <div class="faq-body"><dl>
                 <dt>USB videos</dt><dd>Very large action-camera clips are more than the Pi can decode in real time and play in smooth slow motion. The speed line under the time bar shows how slow (1.00× is real time).</dd>
                 <dt>Live picture</dt><dd>Look at the <a href="#graphs">graphs</a>: camera vs. TV frame rate, temperature (warning from 75 °C). In the <a href="#log">log</a>, <code>power/thermal:</code> lines mean under-voltage (power supply too weak) or overheating.</dd>
-                <dt>Good to know</dt><dd>A 60 Hz HDMI signal with a 30 fps camera picture is normal, not a fault. The spectator stream never affects the HDMI picture or your flight.</dd>
+                <dt>Good to know</dt><dd>A 60 Hz HDMI signal with a 30 fps camera picture is normal, not a fault. The spectator stream never affects your flight, and on <em>Original</em> not the HDMI picture either.</dd>
+              </dl></div>
+            </details>
+
+            <details class="faq" id="faq-power" data-keywords="power supply too weak under-voltage undervoltage brownout battery cable regulator usb drops black picture slows down heat throttled">
+              <summary>The console says the power supply is too weak</summary>
+              <div class="faq-body"><dl>
+                <dt>What it means</dt><dd>The Pi measured that its 5&nbsp;V supply dropped too low (under-voltage). A Pi that is short of power can drop the USB connection to the goggles, show a black picture, restart or damage the SD card. The message is checked every 30 seconds and goes away by itself when the supply is fine again.</dd>
+                <dt>What to try</dt><dd>A shorter, thicker cable between the supply and the Pi; a supply or regulator that can deliver enough current for the Pi alone (not shared with the video transmitter, servos or other loads); a fully charged battery. The Pi 4 is specified for 5.1&nbsp;V at 3&nbsp;A.</dd>
+                <dt>"Happened since the Pi started"</dt><dd>The System tab shows a quieter note when the problem has occurred since the Pi started but is gone now. It stays until the next restart. The <a href="#log">log</a> keeps the <code>power/thermal:</code> lines for 30 days.</dd>
+                <dt>"Slowing itself down"</dt><dd>The Pi reduces its speed when it gets too hot or short of power. Give it air or a fan, shade it from the sun, and check the supply as above.</dd>
               </dl></div>
             </details>
 
@@ -1207,7 +1382,7 @@ journalctl _TRANSPORT=kernel        # the Pi's own messages</code></pre>
             <details class="faq" id="faq-no-internet" data-keywords="no internet warning certificate not private connection advanced proceed">
               <summary>“No internet” or “Your connection isn't private”</summary>
               <div class="faq-body"><dl>
-                <dt>Both are expected</dt><dd>The Pi's Wi-Fi has no internet on purpose. The certificate warning appears because the Pi makes its own certificate: tap <span class="ui">Advanced</span>, then <span class="ui">Proceed</span>. To get rid of it for good on Android, see <a href="#install-trust">trusting the certificate</a>.</dd>
+                <dt>Both are expected</dt><dd>The Pi's Wi-Fi has no internet on purpose. The certificate warning appears when you open the <em>console</em> (the stream page for spectators does not show it) because the Pi makes its own certificate: tap <span class="ui">Advanced</span>, then <span class="ui">Proceed</span>. To get rid of it for good on Android, see <a href="#install-trust">trusting the certificate</a>.</dd>
               </dl></div>
             </details>
           </section>

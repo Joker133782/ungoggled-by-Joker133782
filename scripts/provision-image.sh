@@ -6,6 +6,15 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav v4l-utils openssh-server network-manager dnsmasq-base curl ca-certificates sudo iw rfkill cloud-guest-utils mtools mpv
+# The web interface on a DSI touch panel (src/panel/): Chromium in a plain
+# Xorg on the console framebuffer (fbdev driver, libinput for the touch
+# screen). On the test Pi (Pi OS trixie) chromium pulled in only chromium,
+# chromium-common, libharfbuzz-subset0, libminizip1t64, libxnvctrl0, xdg-utils
+# and zenoty: about 390 MB installed, 168 MB of packages; the display server
+# 23 more small packages, about 15 MB installed (8 MB of packages). Without a
+# panel none of it is ever started. Keep the list equal to src/panel/mod.rs
+# PACKAGES (a test checks it).
+apt-get install -y --no-install-recommends chromium xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-input-libinput
 # A reused build tree keeps the release directories of earlier builds, which
 # would ship as dead weight; only this build's release belongs in the image.
 rm -rf /opt/dji-hdmi/releases
@@ -64,7 +73,7 @@ ssid=ungoggled
 # Channel 100 (UNII-2e, DFS) was tried and does NOT start on the Pi 4's
 # onboard chip: `nmcli connection up` fails with "802.1X supplicant took too
 # long to authenticate", while the same profile on channel 36 activates
-# (A/B on real hardware, 2026-11-06 — see TODO.md/FINDINGS.MD). Don't pick a
+# (A/B on real hardware, 2026-11-06 — see docs/WORKLOG.md/FINDINGS.MD). Don't pick a
 # DFS channel here again without testing it on a Pi first.
 band=a
 channel=36
@@ -99,7 +108,7 @@ systemctl enable NetworkManager.service ssh.service ungoggled-update-recovery.se
 # switching is handled by the kernel below any DRM client, so this doesn't
 # compete with or interrupt the live video. getty@tty2 ships disabled by
 # default on this image; nothing else needs to change for this to work. Not
-# yet confirmed with a real keyboard on real hardware — see TODO.md.
+# yet confirmed with a real keyboard on real hardware — see docs/WORKLOG.md.
 systemctl enable getty@tty2.service
 printf '[Manager]\nRuntimeWatchdogSec=10s\n' > /etc/systemd/system.conf.d/dji-hdmi-watchdog.conf
 # The service log is kept across reboots, for 30 days and 100 MB at most

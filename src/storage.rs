@@ -75,8 +75,7 @@ impl Store {
     /// it for videos.
     pub fn drives(&self) -> Vec<String> {
         self.mounted
-            .lock()
-            .unwrap()
+            .lock_ok()
             .iter()
             .map(|d| friendly_device_name(&d.device).unwrap_or_else(|| d.device.clone()))
             .collect()
@@ -92,8 +91,7 @@ impl Store {
     /// which case the caller falls back to the SD card.
     pub fn recording_mountpoint(&self) -> Option<PathBuf> {
         self.mounted
-            .lock()
-            .unwrap()
+            .lock_ok()
             .iter()
             .find(|m| m.read_write)
             .map(|m| m.mountpoint.clone())
@@ -187,8 +185,7 @@ impl Store {
     /// resolve: nothing may be played from a list the drive is no longer part of.
     pub fn resolve(&self, id: &str) -> Option<PathBuf> {
         self.videos
-            .lock()
-            .unwrap()
+            .lock_ok()
             .get(id)
             .filter(|p| p.exists())
             .cloned()
@@ -355,12 +352,7 @@ fn reconcile(
         }
     }
     failed.retain(|device, _| present.contains(device));
-    let known: Vec<String> = mounted
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|m| m.device.clone())
-        .collect();
+    let known: Vec<String> = mounted.lock_ok().iter().map(|m| m.device.clone()).collect();
     for device in present {
         if known.contains(&device) {
             continue;
@@ -660,8 +652,7 @@ mod tests {
         };
         store
             .videos
-            .lock()
-            .unwrap()
+            .lock_ok()
             .insert("0123456789abcdef".into(), clip.clone());
         assert_eq!(store.resolve("0123456789abcdef"), Some(clip.clone()));
         fs::remove_file(&clip).unwrap();

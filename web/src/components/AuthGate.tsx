@@ -7,6 +7,7 @@ import {
 } from "react";
 import { api, headers } from "../api";
 import { IconGoggles } from "./icons";
+import { onPanel } from "../panel-mode";
 
 interface AuthStatus {
   configured: boolean;
@@ -45,6 +46,14 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }, []);
   if (status?.authenticated) return <>{children}</>;
   if (!status) return null;
+  // The touch panel signs itself in (the Pi gives its browser a session);
+  // nobody could type a password there.
+  if (onPanel)
+    return (
+      <main className="auth-gate">
+        <p className="status-line centered">Signing in…</p>
+      </main>
+    );
   const firstRun = !status.configured;
   async function submit(e: FormEvent) {
     e.preventDefault();

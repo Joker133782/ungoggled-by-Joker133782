@@ -26,6 +26,8 @@ export type Status = {
   uptime_seconds: number;
   video_bytes: number;
   discarded_bytes?: number;
+  /** Control packets the goggles sent since the receiver started. */
+  control_packets?: number;
   decoder_starts?: number;
   message?: string;
   display_error?: string;
@@ -41,12 +43,47 @@ export type Status = {
   time_synced?: boolean;
   fallback_video?: boolean;
   goggles_mode?: string;
+  /** Spectators connected to the stream right now. */
+  stream_viewers?: number;
+  /** The plain-HTTP port the spectator page is served on (80 as shipped). */
+  http_port?: number;
+  /** The Pi's own power/heat flags (vcgencmd get_throttled), as words. */
+  power?: { now: string[]; since_boot: string[] };
   goggles_protocol?: "goggles3" | "goggles2";
   goggles_protocol_state?: "probing" | "video" | "forced" | "remembered";
   disk_warning?: boolean;
   /** An update changed boot settings that only take effect after a reboot. */
   reboot_required?: boolean;
 };
+/** The counted summary of the last 30 days of the service log (`/api/diagnosis/summary`). */
+export type DiagnosisSummary = {
+  available: boolean;
+  lines?: number;
+  boots?: number | null;
+  service_starts: number;
+  picture_started: number;
+  picture_lost: number;
+  first_video: {
+    count: number;
+    median_s: number | null;
+    min_s: number | null;
+    max_s: number | null;
+  };
+  usb_attached: number;
+  usb_detached: number;
+  hdmi_unplugged: number;
+  power_now_events: number;
+  power_problem_boots_seen: number;
+  max_temp_c: number | null;
+};
+/** One row of `/api/health`: a fact about the Pi with a traffic-light level. */
+export type HealthRow = {
+  id: string;
+  label: string;
+  level: "ok" | "warn" | "bad" | "info";
+  text: string;
+};
+export type HealthReport = { rows: HealthRow[]; worst: HealthRow["level"] };
 export type HdmiConnector = {
   id: number;
   name: string;
@@ -58,7 +95,12 @@ export type ButtonAction =
   | "save_clip"
   | "toggle_recording"
   | "restart_receiver"
-  | "script";
+  | "replay_clip"
+  | "toggle_stream"
+  | "stop_playback"
+  | "next_idle_screen"
+  | "script"
+  | "reset_access";
 export type GpioButton = {
   pin: number;
   action: ButtonAction;
@@ -88,6 +130,45 @@ export type Settings = {
   terminal_enabled: boolean;
   stretch_live: boolean;
   stretch_usb: boolean;
+  /** Show the web interface on a DSI touch panel (`GET /api/panel`). */
+  panel_enabled: boolean;
+  /** How big the interface is on the panel, percent: 100, 125, 150 or 175. */
+  panel_scale: number;
+};
+/** What the touch panel on the DSI port does (`GET /api/panel`, `src/panel/`). */
+export type PanelState =
+  | "off"
+  | "no_panel"
+  | "no_framebuffer"
+  | "no_browser"
+  | "low_memory"
+  | "restarting"
+  | "starting"
+  | "running";
+export type PanelStatus = {
+  enabled: boolean;
+  state: PanelState;
+  /** What the panel still needs ("browser", "display server"). */
+  missing: string[];
+  panel: { name: string; width: number; height: number } | null;
+  framebuffer: {
+    width: number;
+    height: number;
+    bytes_per_pixel: number;
+  } | null;
+  touch: { name: string; device: string } | null;
+  browser: {
+    installed: boolean;
+    version: string | null;
+    memory_mb: number | null;
+    running_seconds: number | null;
+  };
+  /** Xorg with the framebuffer and touch drivers (`src/panel/xorg.rs`). */
+  display_server: { installed: boolean };
+  mem_available_mb: number | null;
+  error: string | null;
+  /** The software install (`POST /api/panel/install-browser`); null if none ran. */
+  install: { running: boolean; ok: boolean | null; message: string } | null;
 };
 /** One entry of the idle-screen library (`GET /api/images`). */
 export type ImageEntry = {
@@ -139,6 +220,15 @@ export type RecordingStatus = {
   name?: string;
   bytes?: number;
   seconds?: number;
+  /** Where recordings go, how much room is left, and the rules that make room. */
+  storage?: {
+    target: "sd" | "usb";
+    free_bytes: number | null;
+    min_free_bytes: number;
+    recordings_bytes: number;
+    keep_flights: number;
+    keep_crash_clips: number;
+  } | null;
 };
 export type Recording = {
   name: string;
@@ -161,6 +251,8 @@ export type UsbVideoStatus = {
   paused?: boolean | null;
   position?: number | null;
   duration?: number | null;
+  /** False for a raw recording: mpv cannot skip through it. */
+  seekable?: boolean;
   drives: string[];
   scan: { done: number; total: number } | null;
 };

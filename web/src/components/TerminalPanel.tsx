@@ -14,26 +14,70 @@ const TerminalScreen = lazy(loadScreen);
 const minutes = (s: number) => `${Math.round(s / 60)} minutes`;
 
 /**
- * System → Terminal: a root shell on the Pi, in the browser. Off unless
- * switched on in Settings; every opening asks for the password again (see
+ * System → Terminal: a root shell on the Pi, in the browser. Off until it is
+ * switched on right here; every opening asks for the password again (see
  * terminal.rs on the Pi for everything that is enforced there).
  */
-export function TerminalPanel({ disabled }: { disabled: boolean }) {
+export function TerminalPanel({
+  disabled,
+  settings,
+  onSave,
+}: {
+  disabled: boolean;
+  settings: Settings | null;
+  onSave: (patch: Partial<Settings>) => Promise<void>;
+}) {
   const { value: status } = usePolling<TerminalStatus>("terminal", 3000);
   const [askPassword, setAskPassword] = useState(false);
   const [ticket, setTicket] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function allow(terminal_enabled: boolean) {
+    if (!settings) return;
+    setBusy(true);
+    setError("");
+    try {
+      await onSave({ terminal_enabled });
+      setConfirming(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section className="panel terminal-panel" id="terminal">
       <PanelHead icon={<IconTerminal />} title="Terminal" wiki="terminal" />
+      <label className="toggle">
+        <input
+          type="checkbox"
+          checked={settings?.terminal_enabled ?? false}
+          disabled={disabled || busy || !settings}
+          onChange={(e) => {
+            if (e.currentTarget.checked) setConfirming(true);
+            else void allow(false);
+          }}
+        />
+        Allow a root shell in the browser
+      </label>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <ConfirmDialog
+        open={confirming}
+        busy={busy}
+        title="Allow the terminal?"
+        body="Anyone who knows the control password can then run any command on the Pi as root from this page. It still asks for the password every time it opens, and only one can be open at a time."
+        confirmLabel="Allow"
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => void allow(true)}
+      />
       {!status ? (
         <p className="status-line">Loading…</p>
-      ) : !status.enabled ? (
-        <p className="status-line">
-          Off. A root shell on the Pi, for troubleshooting with someone who
-          knows Linux. Turn it on in{" "}
-          <a href="#settings/terminal-settings">Settings → Terminal</a>.
-        </p>
-      ) : (
+      ) : !status.enabled ? null : (
         <>
           <p className="status-line">
             A root shell on the Pi. Asks for the password every time it opens,
@@ -175,77 +219,5 @@ function StepUpDialog({
         </div>
       </form>
     </dialog>
-  );
-}
-
-/** Settings → Terminal: whether the terminal can be opened at all. */
-export function TerminalSettings({
-  disabled,
-  settings,
-  onSave,
-}: {
-  disabled: boolean;
-  settings: Settings | null;
-  onSave: (patch: Partial<Settings>) => Promise<void>;
-}) {
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  async function set(terminal_enabled: boolean) {
-    if (!settings) return;
-    setBusy(true);
-    setError("");
-    try {
-      await onSave({ terminal_enabled });
-      setConfirming(false);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <section className="panel terminal-settings" id="terminal-settings">
-      <PanelHead icon={<IconTerminal />} title="Terminal" wiki="terminal" />
-      <ul className="toggle-list">
-        <li>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={settings?.terminal_enabled ?? false}
-              disabled={disabled || busy || !settings}
-              onChange={(e) => {
-                if (e.currentTarget.checked) setConfirming(true);
-                else void set(false);
-              }}
-            />
-            Allow a root shell in the browser
-          </label>
-          <span className="help">
-            Opened from System → Terminal. Off by default; turning it off closes
-            an open terminal at once.
-          </span>
-        </li>
-      </ul>
-      {settings?.terminal_enabled && (
-        <p className="status-line">
-          On. Open it from <a href="#system/terminal">System → Terminal</a>.
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-      <ConfirmDialog
-        open={confirming}
-        busy={busy}
-        title="Allow the terminal?"
-        body="Anyone who knows the control password can then run any command on the Pi as root from this page. It still asks for the password every time it opens, and only one can be open at a time."
-        confirmLabel="Allow"
-        onCancel={() => setConfirming(false)}
-        onConfirm={() => void set(true)}
-      />
-    </section>
   );
 }

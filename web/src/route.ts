@@ -10,6 +10,17 @@ function subscribe(onChange: () => void) {
 }
 
 /**
+ * How the app jumps to a panel on its own. A phone that asks for less movement
+ * gets an instant jump, so every scroll the app starts itself goes through
+ * here.
+ */
+export function jumpBehavior(): ScrollBehavior {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto"
+    : "smooth";
+}
+
+/**
  * The current section, read from the URL hash: "#videos" → { tab: "videos" },
  * "#system/software-update" → { tab: "system", sub: "software-update" }.
  * Anything unknown (including no hash at all) is the Live tab.

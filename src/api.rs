@@ -96,9 +96,14 @@ async fn sync_system_password(a: &App, password: String) {
 /// see `router()`. A session cookie is the only thing checked here; the
 /// `x-dji-control` header guard on individual handlers below is unrelated
 /// (CSRF, not who's allowed in) and stays in place independently.
-async fn require_auth(State(a): State<App>, req: Request, next: Next) -> Response {
+async fn require_auth(
+    State(a): State<App>,
+    ConnectInfo(addr): ConnectInfo<std::net::SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
     if a.auth
-        .authenticated(session_token(req.headers()).as_deref())
+        .authenticated(session_token(req.headers()).as_deref(), addr.ip())
     {
         next.run(req).await
     } else {
@@ -120,7 +125,7 @@ async fn require_auth_or_loopback(
 ) -> Response {
     if addr.ip().is_loopback()
         || a.auth
-            .authenticated(session_token(req.headers()).as_deref())
+            .authenticated(session_token(req.headers()).as_deref(), addr.ip())
     {
         next.run(req).await
     } else {
@@ -138,10 +143,14 @@ async fn get_status(State(a): State<App>) -> Json<Value> {
 struct Password {
     password: String,
 }
-async fn auth_status(State(a): State<App>, h: HeaderMap) -> Json<Value> {
+async fn auth_status(
+    State(a): State<App>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    h: HeaderMap,
+) -> Json<Value> {
     Json(json!({
         "configured": a.auth.configured(),
-        "authenticated": a.auth.authenticated(session_token(&h).as_deref()),
+        "authenticated": a.auth.authenticated(session_token(&h).as_deref(), addr.ip()),
     }))
 }
 /// Doubles as first-time setup: with no password configured yet, whatever is
@@ -235,6 +244,24 @@ async fn change_password(
     sync_system_password(&a, p.new).await;
     session_response(&a)
 }
+/// The three resources a spectator needs and nothing else: the page, its
+/// player and the stream. They are public on HTTPS anyway; this serves them on
+/// plain HTTP too, so a spectator's phone does not meet the browser's
+/// "connection is not private" page (the Pi signs its own certificate). The
+/// page needs no secure context. Everything else on the HTTP port still
+/// redirects to HTTPS (`main.rs::http_router`).
+pub fn spectator_router(app: App, web: std::path::PathBuf) -> Router {
+    Router::new()
+        .route("/api/stream.ts", get(stream_ts))
+        .route("/api/watch-status", get(watch_status))
+        .route_service("/watch.html", ServeFile::new(web.join("watch.html")))
+        .route_service("/mpegts.js", ServeFile::new(web.join("mpegts.js")))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        ))
+        .with_state(app)
+}
 pub fn router(app: App, web: std::path::PathBuf) -> Router {
     let protected = Router::new()
         .route("/api/history", get(history))
@@ -253,12 +280,22 @@ pub fn router(app: App, web: std::path::PathBuf) -> Router {
         .route("/api/system/time", post(set_time))
         .route("/api/hardware/test-beeper", post(test_beeper))
         .route("/api/settings", get(get_settings).post(save_settings))
+        .route("/api/diagnosis/summary", get(diagnosis_summary))
+        .route("/api/health", get(health))
+        .route("/api/recording/replay", post(replay_recording))
+        .route("/api/settings/confirm-mode", post(confirm_mode))
+        .route("/api/settings/export", get(export_settings))
+        .route("/api/settings/import", post(import_settings))
         .route("/api/images", get(images).post(upload))
         .route("/api/images/{id}", get(image_file).delete(remove_image))
         .route("/api/images/{id}/thumbnail", get(image_thumbnail))
         .route("/api/preview.jpg", get(preview))
         .route("/api/wifi", get(get_wifi).post(save_wifi))
         .route("/api/wifi/share", get(share_wifi))
+        .route("/api/stream/tv-qr", get(get_tv_qr).post(set_tv_qr))
+        .route("/api/panel", get(panel_status))
+        .route("/api/panel/restart", post(panel_restart))
+        .route("/api/panel/install-browser", post(panel_install))
         .route(
             "/api/wifi/client",
             get(get_wifi_client)
@@ -288,6 +325,7 @@ pub fn router(app: App, web: std::path::PathBuf) -> Router {
             "/api/recordings/{name}",
             get(recording_file).delete(remove_recording),
         )
+        .route("/api/recordings/{name}/mp4", get(recording_mp4))
         .route("/api/recordings/{name}/play", post(play_recording))
         .route("/api/recordings/{name}/thumbnail", get(recording_thumbnail))
         .route("/api/auth/change-password", post(change_password))
@@ -308,6 +346,7 @@ pub fn router(app: App, web: std::path::PathBuf) -> Router {
     // without a session.
     let public = Router::new()
         .route("/api/stream.ts", get(stream_ts))
+        .route("/api/watch-status", get(watch_status))
         .route("/api/auth", get(auth_status))
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout));
@@ -452,6 +491,54 @@ async fn save_settings(
             ));
         }
     }
+    let previous_mode = a.settings.get().hdmi_mode;
+    let new_mode = s.hdmi_mode.clone();
+    apply_settings(a.clone(), s).await?;
+    note_mode_change(&a, &previous_mode, &new_mode);
+    Ok(Json(json!({"saved":true})))
+}
+/// How long a just-applied 4K60 mode waits for "keep it" before the Pi goes
+/// back by itself. The console counts 15 s; this is the backstop for a page
+/// that was closed or reloaded meanwhile.
+const MODE_CONFIRM_BACKSTOP: Duration = Duration::from_secs(20);
+/// A new HDMI mode cancels a revert that was waiting; a new 4K60 mode starts
+/// one, to the mode it replaced.
+fn note_mode_change(a: &App, previous: &str, new: &str) {
+    if previous == new {
+        return;
+    }
+    *a.mode_revert.lock_ok() = None;
+    if !settings::is_4k60(new) {
+        return;
+    }
+    let token = a.mode_changes.fetch_add(1, Ordering::Relaxed) + 1;
+    *a.mode_revert.lock_ok() = Some((token, previous.to_owned()));
+    let app = a.clone();
+    let new = new.to_owned();
+    tokio::spawn(async move {
+        tokio::time::sleep(MODE_CONFIRM_BACKSTOP).await;
+        let back = {
+            let mut pending = app.mode_revert.lock_ok();
+            pending.take_if(|(t, _)| *t == token).map(|(_, m)| m)
+        };
+        if let Some(previous) = back {
+            eprintln!("HDMI mode {new} was not confirmed: back to {previous}");
+            let mut s = app.settings.get();
+            s.hdmi_mode = previous;
+            let _ = apply_settings(app, s).await;
+        }
+    });
+}
+/// "Keep it": the 4K60 mode that was just applied stays.
+async fn confirm_mode(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    guard(&h)?;
+    let was_waiting = a.mode_revert.lock_ok().take().is_some();
+    Ok(Json(json!({"confirmed": was_waiting})))
+}
+/// Saves `s` (not while an update runs) and does what a changed setting needs
+/// besides: the Wi-Fi client profile follows `wifi_always_ap`, the receiver
+/// restarts for a new goggles type.
+async fn apply_settings(a: App, s: settings::Settings) -> ApiResult<()> {
     let always_ap_changed = s.wifi_always_ap != a.settings.get().wifi_always_ap;
     let always_ap = s.wifi_always_ap;
     let goggles_changed = s.goggles != a.settings.get().goggles;
@@ -473,8 +560,76 @@ async fn save_settings(
     })
     .await
     .map_err(bad)?
-    .map_err(bad)?;
-    Ok(Json(json!({"saved":true})))
+    .map_err(bad)
+}
+/// The health rows of the System tab (power, heat, card space and errors,
+/// clock, tools). A few quick commands, so off the async runtime.
+async fn health(State(a): State<App>) -> ApiResult<Json<Value>> {
+    let status = a.snapshot();
+    let rows = tokio::task::spawn_blocking(move || crate::health::collect(&status))
+        .await
+        .map_err(bad)?;
+    Ok(Json(rows))
+}
+/// What happened to the receiver in the last 30 days, counted from the log
+/// (for the goggles test): pictures started and lost, time to the first
+/// picture, USB and HDMI drop-outs, power problems.
+async fn diagnosis_summary() -> ApiResult<Json<Value>> {
+    let value = tokio::task::spawn_blocking(crate::diagnosis::from_journal)
+        .await
+        .map_err(bad)?;
+    Ok(Json(value))
+}
+/// The settings as a file, to keep before flashing a new image or to put on
+/// another Pi. No secrets in it: the password is in its own file, the Wi-Fi
+/// key in NetworkManager.
+async fn export_settings(State(a): State<App>) -> Response {
+    match serde_json::to_vec_pretty(&a.settings.get()) {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, "application/json"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"ungoggled-settings.json\"",
+                ),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+/// Takes a settings file (an export, or one from an older release) through
+/// the same tolerant reading as an update does: what does not fit comes back
+/// as a warning and the default is used for it.
+async fn import_settings(
+    State(a): State<App>,
+    h: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    guard(&h)?;
+    let images = a.settings.dir.join("images");
+    let (mut s, mut warnings) =
+        tokio::task::spawn_blocking(move || settings::parse_import(&body, &images))
+            .await
+            .map_err(bad)?
+            .map_err(bad)?;
+    // A mode the connected display does not offer is as unwelcome here as in
+    // a normal save.
+    if s.hdmi_mode != "auto"
+        && let Some(modes) = a.snapshot()["hdmi_modes"].as_array()
+        && !modes.is_empty()
+        && !modes.iter().any(|v| v.as_str() == Some(&s.hdmi_mode))
+    {
+        warnings.push(format!(
+            "hdmi_mode: {} is not offered by the connected display; automatic used",
+            s.hdmi_mode
+        ));
+        s.hdmi_mode = "auto".into();
+    }
+    apply_settings(a, s).await?;
+    Ok(Json(json!({"imported":true,"warnings":warnings})))
 }
 #[derive(Deserialize)]
 struct HistoryQuery {
@@ -713,16 +868,15 @@ async fn usb_video_status(State(a): State<App>) -> Json<Value> {
         .storage
         .scan_progress()
         .map(|(done, total)| json!({"done":done,"total":total}));
-    let name = a
-        .usb_playback
-        .lock()
-        .unwrap()
-        .as_ref()
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned());
-    let Some(name) = name else {
+    let playing = a.usb_playback.lock_ok().clone();
+    let Some(playing) = playing else {
         return Json(json!({"playing":false,"drives":drives,"scan":scan}));
     };
+    let name = playing
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned());
+    // mpv cannot seek in a raw recording (it falls idle, the clip ends).
+    let seekable = crate::recording::raw_fps(&playing).is_none();
     let socket = a.usb_mpv_socket.clone();
     let (paused, position, duration) = tokio::task::spawn_blocking(move || {
         let get = |prop: &str| {
@@ -733,14 +887,77 @@ async fn usb_video_status(State(a): State<App>) -> Json<Value> {
         (
             get("pause").and_then(|v| v.as_bool()),
             get("time-pos").and_then(|v| v.as_f64()),
-            get("duration").and_then(|v| v.as_f64()),
+            // A raw recording has none for mpv: counted from the file.
+            get("duration")
+                .and_then(|v| v.as_f64())
+                .or_else(|| crate::recording::raw_duration(&playing)),
         )
     })
     .await
     .unwrap_or_default();
     Json(
-        json!({"playing":true,"name":name,"paused":paused,"position":position,"duration":duration,"drives":drives,"scan":scan}),
+        json!({"playing":true,"name":name,"paused":paused,"position":position,"duration":duration,"seekable":seekable,"drives":drives,"scan":scan}),
     )
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TvQrChange {
+    mode: crate::tv_qr::Mode,
+}
+/// The spectator QR codes on the TV: how they are shown, whether there is a
+/// screen to show them on, and what the picture will say (a Wi-Fi to join,
+/// an address at all).
+async fn tv_qr_state(a: &App) -> Json<Value> {
+    let spec = a.tv_qr_spec().await;
+    let screen = matches!(
+        a.status.lock_ok()["hdmi"].as_str(),
+        Some("fallback" | "starting" | "playing")
+    );
+    let mode = *a.tv_qr.lock_ok();
+    Json(json!({
+        "mode": mode,
+        "available": screen,
+        "wifi": spec.as_ref().is_some_and(|s| s.wifi.is_some()),
+        "address": spec.is_some(),
+    }))
+}
+async fn get_tv_qr(State(a): State<App>) -> Json<Value> {
+    tv_qr_state(&a).await
+}
+async fn set_tv_qr(
+    State(a): State<App>,
+    h: HeaderMap,
+    Json(c): Json<TvQrChange>,
+) -> ApiResult<Json<Value>> {
+    guard(&h)?;
+    *a.tv_qr.lock_ok() = c.mode;
+    a.refresh_tv_qr().await;
+    Ok(tv_qr_state(&a).await)
+}
+/// The touch panel on the DSI port (`panel/`): what it shows and why, the
+/// browser, the touch controller. The switch itself is the `panel_enabled`
+/// setting.
+async fn panel_status(State(a): State<App>) -> ApiResult<Json<Value>> {
+    let panel = a.panel.clone();
+    tokio::task::spawn_blocking(move || Json(panel.status()))
+        .await
+        .map_err(bad)
+}
+async fn panel_restart(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    guard(&h)?;
+    a.panel.restart();
+    Ok(Json(json!({"accepted":true})))
+}
+/// Installs Chromium with apt (needs internet; the Pi has it only when it
+/// joined a Wi-Fi). Not while an update installs.
+async fn panel_install(h: HeaderMap) -> ApiResult<Json<Value>> {
+    guard(&h)?;
+    crate::update::api::ensure_idle().map_err(|e| error(StatusCode::CONFLICT, e))?;
+    tokio::task::spawn_blocking(crate::panel::install_browser)
+        .await
+        .map_err(bad)?
+        .map_err(|e| error(StatusCode::CONFLICT, e))?;
+    Ok(Json(json!({"accepted":true})))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -776,6 +993,14 @@ async fn seek_usb_video(
     if !c.position.is_finite() || c.position < 0.0 {
         return Err(bad("Invalid position"));
     }
+    let raw = a
+        .usb_playback
+        .lock_ok()
+        .as_deref()
+        .is_some_and(|p| crate::recording::raw_fps(p).is_some());
+    if raw {
+        return Err(bad("A raw recording cannot be skipped through"));
+    }
     let socket = a.usb_mpv_socket.clone();
     tokio::task::spawn_blocking(move || {
         // mpv's IPC command array rejects a combined "absolute+exact" flag
@@ -795,8 +1020,71 @@ pub(crate) fn recordings_dir(a: &App) -> std::path::PathBuf {
     }
     a.settings.dir.join("recordings")
 }
+/// The last storage summary and when it was made, so the many panels that
+/// poll the recording status do not each touch the disk.
+static STORAGE_CACHE: std::sync::Mutex<Option<(std::time::Instant, std::path::PathBuf, Value)>> =
+    std::sync::Mutex::new(None);
+/// Set while a probe of the recordings directory runs.
+static STORAGE_PROBE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct ProbeDone;
+impl Drop for ProbeDone {
+    fn drop(&mut self) {
+        STORAGE_PROBE.store(false, Ordering::Release);
+    }
+}
+/// Room left, recordings' size and the rules that make room (`null` when it
+/// cannot be said). `statvfs` and a directory listing on a USB drive that has
+/// hung would wait forever: only one probe runs at a time, the answer waits at
+/// most two seconds, and a recent result is reused for a few seconds.
+async fn storage_summary(dir: std::path::PathBuf, on_usb: bool) -> Value {
+    const FRESH: Duration = Duration::from_secs(4);
+    let cached = STORAGE_CACHE.lock_ok().clone();
+    if let Some((at, cached_dir, value)) = &cached
+        && cached_dir == &dir
+        && at.elapsed() < FRESH
+    {
+        return value.clone();
+    }
+    // A probe is still running (a slow or hung drive): the old answer will do,
+    // if it is about the same directory.
+    let stale = || {
+        cached
+            .as_ref()
+            .filter(|(_, d, _)| d == &dir)
+            .map_or(Value::Null, |(_, _, v)| v.clone())
+    };
+    if STORAGE_PROBE.swap(true, Ordering::AcqRel) {
+        return stale();
+    }
+    let probe_dir = dir.clone();
+    let job = tokio::task::spawn_blocking(move || {
+        let _done = ProbeDone;
+        crate::recording::storage_info(&probe_dir, on_usb)
+    });
+    match tokio::time::timeout(Duration::from_secs(2), job).await {
+        Ok(Ok(value)) => {
+            *STORAGE_CACHE.lock_ok() = Some((std::time::Instant::now(), dir, value.clone()));
+            value
+        }
+        _ => stale(),
+    }
+}
 async fn recording_status(State(a): State<App>) -> Json<Value> {
-    Json(a.recording.status())
+    let mut status = a.recording.status();
+    let dir = recordings_dir(&a);
+    let on_usb = dir != a.settings.dir.join("recordings");
+    status["storage"] = storage_summary(dir, on_usb).await;
+    Json(status)
+}
+/// Saves the last ~30 seconds and shows them on the screen (the "Replay on
+/// TV" button; the same as a GPIO button set to replay).
+async fn replay_recording(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<Value>> {
+    guard(&h)?;
+    let message = tokio::task::spawn_blocking(move || a.replay_last())
+        .await
+        .map_err(bad)?
+        .map_err(bad)?;
+    Ok(Json(json!({"accepted":true,"message":message})))
 }
 async fn start_recording(State(a): State<App>, h: HeaderMap) -> ApiResult<Json<Value>> {
     guard(&h)?;
@@ -871,7 +1159,12 @@ async fn recording_file(State(a): State<App>, Path(name): Path<String>, req: Req
     let mut response = served.into_response();
     if response.status().is_success() {
         let headers = response.headers_mut();
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/h264"));
+        let kind = if name.ends_with(".mp4") {
+            "video/mp4"
+        } else {
+            "video/h264"
+        };
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
         headers.insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("private, max-age=3600"),
@@ -880,6 +1173,89 @@ async fn recording_file(State(a): State<App>, Path(name): Path<String>, req: Req
         {
             headers.insert(header::CONTENT_DISPOSITION, disposition);
         }
+    }
+    response
+}
+/// One MP4 conversion at a time: it copies a recording that may be
+/// gigabytes, and a Pi has one SD card.
+static MP4_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct Mp4Done;
+impl Drop for Mp4Done {
+    fn drop(&mut self) {
+        MP4_BUSY.store(false, Ordering::Release);
+    }
+}
+/// The recording as an MP4 (no re-encoding), which a phone can play and share.
+/// Recordings are saved as MP4; this makes one of a raw `.h264` (cut short by a
+/// power loss, or from before 0.3.54) for the download and never keeps it.
+async fn recording_mp4(State(a): State<App>, Path(name): Path<String>) -> Response {
+    if !crate::recording::valid_name(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let dir = recordings_dir(&a);
+    match tokio::fs::symlink_metadata(dir.join(&name)).await {
+        Ok(meta) if meta.is_file() => {}
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    }
+    if MP4_BUSY.swap(true, Ordering::AcqRel) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({"error":"Another MP4 is being made; try again in a moment"})),
+        )
+            .into_response();
+    }
+    let made = tokio::task::spawn_blocking(move || {
+        let _done = Mp4Done;
+        crate::recording::to_mp4(&dir, &name)
+    })
+    .await;
+    let (file, download_name) = match made {
+        Ok(Ok(made)) => made,
+        Ok(Err(e)) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error":e.to_string()})),
+            )
+                .into_response();
+        }
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let length = file.metadata().map_or(0, |m| m.len());
+    // Read in chunks by a task of its own, so a long download never holds a
+    // whole recording in memory.
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+    tokio::spawn(async move {
+        use tokio::io::AsyncReadExt;
+        let mut file = tokio::fs::File::from_std(file);
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            match file.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.send(Ok(buf[..n].to_vec())).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e)).await;
+                    break;
+                }
+            }
+        }
+    });
+    let mut response = Response::new(Body::from_stream(
+        tokio_stream::wrappers::ReceiverStream::new(rx),
+    ));
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("video/mp4"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Ok(len) = HeaderValue::from_str(&length.to_string()) {
+        headers.insert(header::CONTENT_LENGTH, len);
+    }
+    if let Ok(disposition) =
+        HeaderValue::from_str(&format!("attachment; filename=\"{download_name}\""))
+    {
+        headers.insert(header::CONTENT_DISPOSITION, disposition);
     }
     response
 }
@@ -1175,7 +1551,7 @@ async fn terminal_ws(
             Some("shutdown")
         } else if !app.settings.get().terminal_enabled {
             Some("disabled")
-        } else if !app.auth.authenticated(Some(&session)) {
+        } else if !app.auth.authenticated(Some(&session), ip) {
             Some("signed-out")
         } else {
             None
@@ -1186,6 +1562,20 @@ async fn terminal_ws(
     ws.max_message_size(terminal::MAX_FRAME)
         .max_frame_size(terminal::MAX_FRAME)
         .on_upgrade(move |socket| terminal::serve(socket, slot, ip, limits, stop))
+}
+/// What the spectator page may tell a bystander: the stream is switched off,
+/// is waiting for the pilot's picture, or is live. Public, takes no input and
+/// shows nothing that the TV does not show anyway.
+async fn watch_status(State(a): State<App>) -> Json<Value> {
+    let live = a.status.lock_ok()["phase"].as_str() == Some("streaming");
+    let state = if !a.settings.get().stream_enabled {
+        "off"
+    } else if live && a.stream.running() {
+        "live"
+    } else {
+        "waiting"
+    };
+    Json(json!({"stream": state}))
 }
 /// MPEG-TS for the spectator page (`/watch.html`) over one long-lived HTTP
 /// connection; each connected viewer gets its own copy from the one relay

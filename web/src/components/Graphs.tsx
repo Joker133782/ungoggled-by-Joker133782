@@ -230,13 +230,13 @@ const finite = (v: number | null): v is number =>
 /**
  * The Pi's last half hour as small multiples: one compact graph per
  * measurement, grouped (Video, Pi health, Network, SD card; each group can be
- * switched off in Settings → Graphs), all on the same time axis. Touching or
+ * switched off with the chips at the top), all on the same time axis. Touching or
  * hovering one graph reads the same moment off all of them. Values past a
  * warning threshold turn amber and are spelled out at the top.
  */
 export function Graphs() {
   const history = useHistory();
-  const [groups] = useGraphGroups();
+  const [groups, setGroup] = useGraphGroups();
   const [hover, setHover] = useState<number | null>(null);
   const samples = useMemo(() => history?.samples ?? [], [history]);
   const now = history?.now ?? 0;
@@ -258,6 +258,18 @@ export function Graphs() {
   return (
     <section className="panel graphs" id="graphs">
       <PanelHead icon={<IconChart />} title="Last 30 minutes" wiki="graphs" />
+      <div className="graph-chips" role="group" aria-label="Graphs to show">
+        {GRAPH_GROUPS.map((g) => (
+          <label key={g.id} className="chip" title={g.detail}>
+            <input
+              type="checkbox"
+              checked={groups[g.id]}
+              onChange={(e) => setGroup(g.id, e.currentTarget.checked)}
+            />
+            {g.title}
+          </label>
+        ))}
+      </div>
       <div className="graph-caption">
         <span>
           {hover != null
@@ -285,8 +297,7 @@ export function Graphs() {
       ))}
       {shown.length === 0 && (
         <p className="status-line">
-          Every graph is switched off in{" "}
-          <a href="#settings/graph-settings">Settings → Graphs</a>.
+          Every graph is switched off. Pick one above.
         </p>
       )}
       {shown.map((g) => (

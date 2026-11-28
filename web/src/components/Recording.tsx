@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, headers, usePolling, withTimeout } from "../api";
+import { StorageLine, retentionLine } from "./StorageLine";
 import type {
   Recording,
   RecordingStatus,
@@ -16,7 +17,10 @@ import {
   IconClip,
   IconDownload,
   IconTrash,
+  IconUpload,
 } from "./icons";
+// The share sheet needs the whole MP4 in the phone's memory.
+const SHARE_LIMIT = 150 * 1024 * 1024;
 
 const bytes = (n: number) => {
   if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
@@ -106,6 +110,19 @@ export function RecordingControls({
       setBusy(null);
     }
   }
+  async function replay() {
+    setBusy("replay");
+    setError("");
+    setSaved("");
+    try {
+      await api("recording/replay", { method: "POST", headers });
+      setSaved("Replaying the last 30 seconds on the screen.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not replay.");
+    } finally {
+      setBusy(null);
+    }
+  }
   async function dismissWarning() {
     try {
       await api("recording/dismiss-warning", { method: "POST", headers });
@@ -116,7 +133,7 @@ export function RecordingControls({
 
   const recording = status?.recording ?? false;
   return (
-    <section className="panel recording">
+    <section className="panel recording" id="recording">
       <PanelHead icon={<IconRecord />} title="Recording" wiki="recording" />
       {diskWarning && (
         <p role="alert" className="error">
@@ -150,7 +167,14 @@ export function RecordingControls({
         >
           <IconClip /> Save last 30 seconds now
         </button>
+        <button
+          disabled={disabled || busy === "replay"}
+          onClick={() => void replay()}
+        >
+          <IconPlay /> Replay on TV
+        </button>
       </div>
+      <StorageLine status={status} />
       {saved && (
         <p role="status" className="status-line">
           {saved} <a href="#videos">Show in Videos</a>
@@ -227,6 +251,7 @@ export function RecordingSettings({
     }
   }
 
+  const { value: storage } = usePolling<RecordingStatus>("recording", 10000);
   return (
     <section className="panel recording-settings" id="recording-settings">
       <PanelHead icon={<IconRecord />} title="Recording" wiki="recording" />
@@ -271,6 +296,10 @@ export function RecordingSettings({
             </span>
           </li>
         </ul>
+      )}
+      <StorageLine status={storage} />
+      {retentionLine(storage) && (
+        <p className="help">{retentionLine(storage)}</p>
       )}
       {error && (
         <p role="alert" className="error">
@@ -342,6 +371,54 @@ export function RecordingList({ disabled }: { disabled: boolean }) {
       setBusy(null);
     }
   }
+  // Sharing needs the phone's share sheet (secure pages only) and holds the
+  // whole MP4 in memory: only for clips of a sensible size.
+  const canShare =
+    typeof navigator !== "undefined" && typeof navigator.share === "function";
+  // The MP4 is made and fetched first ("Share"), the share sheet opens with the
+  // next tap ("Share now"): browsers only open it straight from a tap, and a
+  // clip that took longer than a few seconds to prepare would be refused.
+  const [prepared, setPrepared] = useState<{ name: string; file: File } | null>(
+    null,
+  );
+  async function share(name: string) {
+    setError("");
+    if (prepared?.name === name) {
+      const { file } = prepared;
+      setPrepared(null);
+      try {
+        await navigator.share({ files: [file], title: file.name });
+      } catch (e) {
+        // Closing the share sheet is not an error.
+        if (!(e instanceof DOMException && e.name === "AbortError"))
+          setError(e instanceof Error ? e.message : "Could not share.");
+      }
+      return;
+    }
+    setBusy(name);
+    setPrepared(null);
+    try {
+      const response = await fetch(`/api/recordings/${name}/mp4`);
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || `Request failed (${response.status})`);
+      }
+      const file = new File(
+        [await response.blob()],
+        name.replace(/\.h264$/, ".mp4"),
+        { type: "video/mp4" },
+      );
+      if (navigator.canShare && !navigator.canShare({ files: [file] }))
+        throw new Error(
+          "This phone cannot share the file from here. Use Download MP4.",
+        );
+      setPrepared({ name, file });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not prepare the file.");
+    } finally {
+      setBusy(null);
+    }
+  }
   async function remove(name: string) {
     setBusy(name);
     try {
@@ -355,9 +432,14 @@ export function RecordingList({ disabled }: { disabled: boolean }) {
     }
   }
 
+  const { value: listStorage } = usePolling<RecordingStatus>(
+    "recording",
+    10000,
+  );
   return (
-    <section className="panel recording-files">
+    <section className="panel recording-files" id="recordings">
       <PanelHead icon={<IconRecord />} title="Recordings" wiki="recording" />
+      <StorageLine status={listStorage} />
       {error && (
         <p role="alert" className="error">
           {error}
@@ -395,6 +477,12 @@ export function RecordingList({ disabled }: { disabled: boolean }) {
                 {r.name}
                 <div className="help">
                   {when(r.modified)} · {bytes(r.size)}
+                  {r.name.endsWith(".h264") && (
+                    <>
+                      {" "}
+                      · <a href={`/api/recordings/${r.name}`}>raw .h264</a>
+                    </>
+                  )}
                 </div>
               </div>
               <div style={{ display: "flex", gap: 8 }}>
@@ -404,11 +492,30 @@ export function RecordingList({ disabled }: { disabled: boolean }) {
                 >
                   <IconPlay /> Play on HDMI
                 </button>
-                <a href={`/api/recordings/${r.name}`}>
+                <a
+                  href={
+                    r.name.endsWith(".mp4")
+                      ? `/api/recordings/${r.name}`
+                      : `/api/recordings/${r.name}/mp4`
+                  }
+                >
                   <button disabled={disabled}>
-                    <IconDownload /> Download
+                    <IconDownload /> Download MP4
                   </button>
                 </a>
+                {canShare && r.size <= SHARE_LIMIT && (
+                  <button
+                    disabled={disabled || busy === r.name}
+                    onClick={() => void share(r.name)}
+                  >
+                    <IconUpload />{" "}
+                    {busy === r.name
+                      ? "Preparing…"
+                      : prepared?.name === r.name
+                        ? "Share now"
+                        : "Share"}
+                  </button>
+                )}
                 <button
                   disabled={disabled || busy === r.name}
                   onClick={() => setDeleting(r)}

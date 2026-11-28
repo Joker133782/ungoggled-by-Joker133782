@@ -211,7 +211,7 @@ export function UsbVideos({
   const position = scrub ?? status?.position ?? 0;
 
   return (
-    <section className="panel usb-videos">
+    <section className="panel usb-videos" id="usb">
       <PanelHead
         icon={<IconUsb />}
         title="USB - ActionCam Video Player"
@@ -245,7 +245,9 @@ export function UsbVideos({
             max={Math.max(1, Math.round(duration))}
             step={1}
             value={Math.round(position)}
-            disabled={disabled || !status?.duration}
+            disabled={
+              disabled || !status?.duration || status.seekable === false
+            }
             onChange={(e) => setScrub(Number(e.currentTarget.value))}
             onMouseUp={(e) => void commitSeek(Number(e.currentTarget.value))}
             onTouchEnd={(e) => void commitSeek(Number(e.currentTarget.value))}
@@ -260,6 +262,12 @@ export function UsbVideos({
             <span>{time(position)}</span>
             <span>{time(duration)}</span>
           </div>
+          {status?.seekable === false && (
+            <p className="help">
+              A raw recording cannot be skipped through. Download the MP4 for
+              that.
+            </p>
+          )}
           <p className="help usb-rate">
             {status?.paused
               ? "Paused"

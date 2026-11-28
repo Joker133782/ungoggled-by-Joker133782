@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { WifiShare } from "../types";
 import { api } from "../api";
+import { spectatorUrl } from "../format";
 import { qrSvgPath, wifiQrText } from "../wifi-qr";
 import { IconCheck } from "./icons";
 
@@ -30,8 +31,10 @@ function QrCode({ text, label }: { text: string; label: string }) {
  */
 export default function ShareSheet({
   streamOn,
+  httpPort,
   onClose,
 }: {
+  httpPort?: number;
   streamOn: boolean;
   onClose: () => void;
 }) {
@@ -39,7 +42,7 @@ export default function ShareSheet({
   const [share, setShare] = useState<WifiShare | null>(null);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
-  const watchUrl = `${window.location.origin}/watch.html`;
+  const watchUrl = spectatorUrl(httpPort);
   useEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
@@ -78,8 +81,8 @@ export default function ShareSheet({
       </p>
       {!streamOn && (
         <p className="warning-text">
-          The stream is off right now: switch on High or Low quality first, or
-          the page just says the stream is off.
+          The stream is off right now: switch on Spectator stream first, or the
+          page just says the stream is off.
         </p>
       )}
       <ol className="share-steps">
@@ -149,8 +152,6 @@ export default function ShareSheet({
           <p className="share-note">
             Only works once step 1 is done: the page is on the Pi, not the
             internet.
-            {window.location.protocol === "https:" &&
-              " The first time, the browser warns that the connection isn't private (the Pi signs its own certificate): tap Advanced, then Proceed."}
           </p>
         </li>
       </ol>

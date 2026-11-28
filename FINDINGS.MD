@@ -109,7 +109,7 @@ date. Capture bounded samples and use session-relative statistics.
 
 ## Implementation decisions
 
-- Rust owns USB via configfs/FunctionFS, framing, control session, worker supervision and HTTP API. The legacy gadgetfs experiment remains selectable for diagnosis.
+- Rust owns USB via configfs/FunctionFS, framing, control session, worker supervision and HTTP API. The legacy gadgetfs experiment was removed in 0.3.54.
 - GStreamer runtime handles the Pi hardware decoder and DRM overlay. This avoids
   linking a modern Rust GStreamer dependency against the old Pi runtime.
 - Queue is bounded. Decode restarts at an H.264 SPS after loss; arbitrary compressed
@@ -247,7 +247,7 @@ The corresponding unmodified gst-omx source archive and build script are saved
 under `/usr/local/share/dji-hdmi/source`. The systemd receiver uses a writable
 registry under `/run/dji-hdmi` and settings in `/etc/default/dji-hdmi`.
 
-For this specific Buster image, `scripts/install-bench-pi.sh` saves the existing
+For this specific Buster image, `scripts/historical/install-bench-pi.sh` saves the existing
 hostapd configuration and installs a standalone AP unit using the existing
 `wifi0` udev name and 192.168.50.1 address. Existing dnsmasq stays enabled.
 Cosmostreamer startup in rc.local is replaced with an empty script; the old

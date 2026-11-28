@@ -11,7 +11,7 @@ ignored.
     python mock_api.py --dist web/dist --frames FRAMES_DIR [--port 8765]
 
 FRAMES_DIR holds PNG frames from the built-in idle videos (see
-extract_frames.py). GET /mock/scene?name=live|usb switches the scene.
+extract_frames.py). GET /mock/scene?name=live|usb|lowpower|update switches the scene.
 """
 
 import argparse
@@ -30,11 +30,12 @@ from PIL import Image
 ARGS = None
 Y = 31_536_000  # the timestamps below are 2025 ones, shifted into 2026
 SCENE = {"name": "live"}
+TV_QR = {"mode": "off", "available": True, "wifi": True, "address": True}
 START = time.time() - 2 * 3600 - 17 * 60  # "uptime" 2h 17m
 JPEG_CACHE: dict = {}
 
 MODES = [
-    "1920x1080@60", "1920x1080@50", "1920x1080@30", "1920x1080@60i",
+    "3840x2160@60", "1920x1080@60", "1920x1080@50", "1920x1080@30", "1920x1080@60i",
     "1280x720@60", "1280x720@50", "720x576@50", "720x480@60",
 ]
 
@@ -93,6 +94,26 @@ def settings() -> dict:
         "terminal_enabled": False,
         "stretch_live": False,
         "stretch_usb": True,
+        "panel_enabled": True,
+        "panel_scale": 125,
+    }
+
+
+def panel() -> dict:
+    """The touch panel (`GET /api/panel`): a 4.3" panel showing the interface."""
+    return {
+        "enabled": True,
+        "state": "running",
+        "missing": [],
+        "panel": {"name": "card1-DSI-1", "width": 800, "height": 480},
+        "framebuffer": {"width": 1920, "height": 1080, "bytes_per_pixel": 2},
+        "touch": {"name": "10-0038 generic ft5x06 (79)", "device": "event0"},
+        "browser": {"installed": True, "version": "Chrome/156.0.8078.79", "memory_mb": 382,
+                    "running_seconds": 3720},
+        "display_server": {"installed": True},
+        "mem_available_mb": 1190,
+        "error": None,
+        "install": None,
     }
 
 
@@ -142,9 +163,18 @@ def status() -> dict:
         "fallback_video": True,
         "goggles_protocol": "goggles3",
         "goggles_protocol_state": "video",
+        "power": {"now": ["under-voltage"], "since_boot": ["under-voltage"]}
+        if SCENE["name"] == "lowpower"
+        else {"now": [], "since_boot": []},
+        "stream_viewers": 2,
         "disk_warning": False,
         "reboot_required": False,
     }
+    if SCENE["name"] == "idle":
+        # No goggles plugged in: what the goggles test sees at its first step.
+        s.update({"phase": "waiting_usb", "usb_state": "not attached", "hdmi": "fallback",
+                  "bitrate_mbps": 0, "input_width": None, "input_height": None, "input_fps": None,
+                  "goggles_protocol": None, "goggles_protocol_state": None})
     return s
 
 
@@ -225,27 +255,65 @@ def usb_status() -> dict:
     return {"playing": False, "drives": ["USB Flash Drive"], "scan": None}
 
 
+def update_info() -> dict:
+    info = {"available": True, "current_version": "0.3.49", "current_build": "5e1c0a7"}
+    if SCENE["name"] == "update":
+        info["state"] = {
+            "id": "1", "phase": "ready", "version": "0.3.54", "message": "Ready", "warnings": [],
+            "release_notes": "\n".join([
+                "## 0.3.54", "", "### In short", "",
+                "- A red notice on the Live tab when the power supply is weak.",
+                "- Export settings / Import settings.", "", "### Details", "", "- more", "",
+            ]),
+        }
+    return info
+
+
 ROUTES = {
     "/api/auth": lambda: {"configured": True, "authenticated": True},
     "/api/status": status,
     "/api/settings": settings,
+    "/api/settings/export": settings,
+    "/api/diagnosis/summary": lambda: {
+        "available": True, "lines": 5120, "boots": 4, "service_starts": 4, "picture_started": 14, "picture_lost": 3,
+        "first_video": {"count": 12, "median_s": 6.2, "min_s": 4.1, "max_s": 11.0},
+        "usb_attached": 9, "usb_detached": 8, "hdmi_unplugged": 0, "power_now_events": 0,
+        "power_problem_boots_seen": 0, "max_temp_c": 61.5,
+    },
+    "/api/health": lambda: {"worst": "warn", "rows": [
+        {"id": "power", "label": "Power supply", "level": "ok", "text": "No power or heat problems since the Pi started"},
+        {"id": "temperature", "label": "Temperature", "level": "ok", "text": "54 C."},
+        {"id": "storage", "label": "SD card space", "level": "ok", "text": "4.4 GB free of 7.3 GB."},
+        {"id": "card", "label": "Card health", "level": "ok", "text": "No card errors in the kernel log"},
+        {"id": "power_cuts", "label": "Earlier starts", "level": "info", "text": "2 of the last 6 starts ended without a shutdown (the power was cut). Normal when you pull the battery; shut down first when you can."},
+        {"id": "clock", "label": "Clock", "level": "ok", "text": "Set from a phone or the network"},
+        {"id": "software", "label": "Software", "level": "warn", "text": "ungoggled v0.3.54. Restart the Pi once to finish the last update."},
+        {"id": "wifi", "label": "Wi-Fi", "level": "ok", "text": "Own network ungoggled, 2 devices connected"}]},
+    "/api/watch-status": lambda: {"stream": "off" if SCENE["name"] == "off" else "live" if SCENE["name"] in ("live", "usb", "lowpower", "update") else "waiting"},
     "/api/images": images,
     "/api/hdmi-connectors": lambda: [{"id": 0, "name": "HDMI-A-1", "connected": True}, {"id": 1, "name": "HDMI-A-2", "connected": False}],
     "/api/history": history,
-    "/api/recording": lambda: {"recording": False},
+    "/api/recording": lambda: {"recording": False, "storage": {
+        "target": "sd", "free_bytes": 4_400_000_000, "min_free_bytes": 2_147_483_648,
+        "recordings_bytes": 1_100_000_000, "keep_flights": 5, "keep_crash_clips": 3}},
     "/api/recordings": lambda: {"recordings": [
         {"name": n, "size": s, "modified": m, "thumbnail": True} for n, _f, s, m in RECORDINGS]},
     "/api/usb-videos": lambda: {"videos": [
         {"id": f"v{i}", "name": n, "device": "USB Flash Drive", "size": s, "mtime": m, "thumbnail": True}
         for i, (n, _f, s, m) in enumerate(USB_CLIPS)]},
     "/api/usb-videos/status": usb_status,
-    "/api/wifi": lambda: {"available": True, "ssid": "ungoggled", "applying": False},
+    "/api/wifi": lambda: {"available": True, "ssid": "ungoggled", "applying": False, "default_password": True},
     "/api/wifi/client": lambda: {"active": False},
     "/api/wifi/share": lambda: {"mode": "ap", "ssid": "ungoggled", "security": "WPA", "password": "ungoggled"},
-    "/api/wifi/scan": lambda: {"networks": []},
+    "/api/wifi/scan": lambda: {"networks": [
+        {"ssid": "Club-WLAN", "signal": 82, "secured": True},
+        {"ssid": "Gast", "signal": 64, "secured": False},
+        {"ssid": "FritzBox 7590", "signal": 41, "secured": True}]},
     "/api/terminal": lambda: {"enabled": False, "active": False, "idle_seconds": 0, "max_seconds": 1800},
-    "/api/update": lambda: {"available": True, "current_version": "0.3.49", "current_build": "5e1c0a7"},
+    "/api/update": update_info,
     "/api/update/releases": releases,
+    "/api/stream/tv-qr": lambda: TV_QR,
+    "/api/panel": panel,
 }
 
 
@@ -278,6 +346,14 @@ class Handler(BaseHTTPRequestHandler):
             if p.get("current") != "ungoggled":
                 return self.json({"error": "Current password is wrong"}, 401)
             return self.json({"ok": True})
+        if urlparse(self.path).path == "/api/stream/tv-qr":
+            mode = json.loads(body or b"{}").get("mode")
+            if mode not in ("off", "beside", "full"):
+                return self.json({"error": "Unknown mode"}, 400)
+            TV_QR["mode"] = mode
+            return self.json(TV_QR)
+        if urlparse(self.path).path == "/api/settings/import":
+            return self.json({"imported": True, "warnings": ["beeper_pin: not compatible with this release; default used"]})
         self.json({"ok": True, "message": "ok"})
 
     do_DELETE = do_POST

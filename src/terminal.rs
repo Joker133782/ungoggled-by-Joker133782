@@ -625,8 +625,7 @@ mod tests {
         let t = Terminals::default();
         t.issue("session-a", "ticket-1".into()).unwrap();
         t.inner
-            .lock()
-            .unwrap()
+            .lock_ok()
             .tickets
             .get_mut("ticket-1")
             .unwrap()
@@ -733,9 +732,9 @@ mod tests {
         assert_eq!(parse_resize("not json"), None);
     }
 
-    /// Reads from the pty until `needle` shows up (or 10 s pass).
-    fn read_until(reader: &mut File, needle: &str) -> String {
-        let deadline = Instant::now() + Duration::from_secs(10);
+    /// Reads from the pty until `needle` shows up (or `seconds` pass).
+    fn read_until(reader: &mut File, needle: &str, seconds: u64) -> String {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
         let mut seen = Vec::new();
         let mut buf = [0u8; 4096];
         while Instant::now() < deadline {
@@ -760,14 +759,25 @@ mod tests {
         writer
             .write_all(b"tty; stty size; echo MARK$((40+2))\n")
             .unwrap();
-        let out = read_until(&mut reader, "MARK42");
+        let out = read_until(&mut reader, "MARK42", 10);
         assert!(out.contains("/dev/pts/"), "has a real tty: {out}");
         assert!(out.contains("24 80"), "initial size: {out}");
         pty.resize(30, 100).unwrap();
-        writer
-            .write_all(b"stty size; echo MARK$((50+3))\n")
-            .unwrap();
-        let out = read_until(&mut reader, "MARK53");
+        // The shell gets the resize as a signal while it may still be drawing
+        // its prompt; on a loaded machine that has made it drop the very next
+        // line now and then (this test failed twice in two dozen runs). Ask
+        // again a few times: a size that never follows the resize still fails.
+        let mut out = String::new();
+        for attempt in 0..4 {
+            let n = 50 + attempt;
+            writer
+                .write_all(format!("stty size; echo MARK$(({n}+3))\n").as_bytes())
+                .unwrap();
+            out = read_until(&mut reader, &format!("MARK{}", n + 3), 15);
+            if out.contains("30 100") {
+                break;
+            }
+        }
         assert!(out.contains("30 100"), "resized: {out}");
         writer.write_all(b"exit 7\n").unwrap();
         // Let the shell act on `exit` itself first: `terminate` hangs it up
@@ -788,7 +798,7 @@ mod tests {
         writer
             .write_all(b"sleep 300 & echo JOB=$! END$((1+1))\n")
             .unwrap();
-        let out = read_until(&mut reader, "END2");
+        let out = read_until(&mut reader, "END2", 10);
         // The echoed command line also contains "JOB=$!"; take the first
         // occurrence followed by an actual number.
         let pid: u32 = out

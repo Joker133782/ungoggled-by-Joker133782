@@ -17,10 +17,20 @@ export type NextcloudRelease = {
   file: string;
   size: number;
   notes: string[];
+  /** Hex SHA-256 of the file, when latest.json names one. */
+  sha256?: string;
 };
 
 function fileUrl(file: string): string {
   return `${webdavBase}/${file.split("/").map(encodeURIComponent).join("/")}`;
+}
+/**
+ * The same file as a plain link that needs no header: the share's own
+ * download address. Fallback for a phone whose script download fails; the
+ * browser saves the file and the person picks it in the upload box.
+ */
+export function plainDownloadUrl(file: string): string {
+  return `https://${SHARE_HOST}/s/${SHARE_TOKEN}/download?path=%2F&files=${encodeURIComponent(file)}`;
 }
 
 /** The owner maintains this file by hand alongside each uploaded build. */
@@ -28,6 +38,7 @@ type LatestJson = {
   version: string;
   file: string;
   notes: string[];
+  sha256?: string;
 };
 function parseLatestJson(data: unknown): LatestJson {
   if (
@@ -37,6 +48,12 @@ function parseLatestJson(data: unknown): LatestJson {
     typeof (data as Record<string, unknown>).file !== "string" ||
     !Array.isArray((data as Record<string, unknown>).notes) ||
     !(data as { notes: unknown[] }).notes.every((n) => typeof n === "string")
+  )
+    throw new Error("latest.json is malformed");
+  const sha = (data as { sha256?: unknown }).sha256;
+  if (
+    sha !== undefined &&
+    !(typeof sha === "string" && /^[0-9a-f]{64}$/i.test(sha))
   )
     throw new Error("latest.json is malformed");
   return data as LatestJson;
@@ -88,7 +105,29 @@ export async function checkLatest(
     file: parsed.file,
     size: Number.isFinite(size) ? size : 0,
     notes: parsed.notes,
+    sha256: parsed.sha256?.toLowerCase(),
   };
+}
+
+/**
+ * Whether `blob` has the SHA-256 that latest.json promised. True when none was
+ * promised or this browser cannot compute one (only secure pages can); the Pi
+ * checks the package again anyway, this just gives a truncated download a
+ * clear message on the phone.
+ */
+async function checksumMatches(
+  blob: Blob,
+  expected?: string,
+): Promise<boolean> {
+  if (!expected || !globalThis.crypto?.subtle) return true;
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    await blob.arrayBuffer(),
+  );
+  const hex = Array.from(new Uint8Array(digest), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  return hex === expected;
 }
 
 /** Downloads `release.file`, reporting progress via `onProgress` (0-100). */
@@ -107,9 +146,24 @@ export function download(
         onProgress(Math.round((e.loaded / e.total) * 100));
     };
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300)
-        resolve(new File([xhr.response as Blob], release.file));
-      else reject(new Error(`Download failed (${xhr.status})`));
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(`Download failed (${xhr.status})`));
+        return;
+      }
+      const blob = xhr.response as Blob;
+      void checksumMatches(blob, release.sha256)
+        .then((ok) =>
+          ok
+            ? resolve(new File([blob], release.file))
+            : reject(
+                new Error(
+                  "The downloaded file is damaged. Try the download again.",
+                ),
+              ),
+        )
+        // A check that cannot run (little memory on an old phone) is no reason
+        // to stop: the Pi checks the package again.
+        .catch(() => resolve(new File([blob], release.file)));
     };
     xhr.onerror = () => reject(new Error("Download interrupted."));
     xhr.ontimeout = () => reject(new Error("Download timed out."));

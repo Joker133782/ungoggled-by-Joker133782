@@ -1,10 +1,14 @@
 //! Piezo beeper, status LEDs, the power/shutdown button and up to four more
 //! momentary switches with a configurable action each.
 //!
-//! Default BCM pins: piezo GPIO6, shutdown button GPIO19 (NuclearHazard V5 hat,
-//! active low), goggles LED GPIO17, video LED GPIO23, HDMI LED GPIO24. The hat's
-//! own beeper is soldered to its onboard STM32 co-processor, so GPIO6 assumes a
-//! separately wired piezo.
+//! No pin is set on a new install (nothing connected). The `DEFAULT_*` pins
+//! below are those of the NuclearHazard V5 hat (the "Board" choice in the
+//! console fills them in): piezo GPIO6, shutdown button GPIO19 (active low),
+//! goggles LED GPIO17, video LED GPIO23, HDMI LED GPIO24. The hat's own beeper
+//! is soldered to its onboard STM32 co-processor, so GPIO6 assumes a
+//! separately wired piezo. Settings files written before the hat became
+//! optional keep these pins for every pin key they do not name
+//! (`settings::fill_legacy_pins`).
 use crate::settings::{GpioButton, Store};
 use rppal::gpio::{Gpio, InputPin, OutputPin};
 use serde_json::Value;
@@ -12,7 +16,7 @@ use std::{
     process::Command,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -28,6 +32,33 @@ pub type StatusFn = Arc<dyn Fn() -> Value + Send + Sync>;
 /// Carries out what a button is set to do; the result (what happened, or why
 /// not) goes to the log. Runs on its own thread: some actions take seconds.
 pub type ButtonFn = Arc<dyn Fn(&GpioButton) -> Result<String, String> + Send + Sync>;
+
+/// What a button's action turned out to be, for the beeper: one count goes up
+/// for every action that was done and for every one that was refused (no clip
+/// yet, an update running). The beeper thread plays the matching tone, so the
+/// pilot hears that the press counted without looking at a phone.
+pub struct Cues {
+    pub done: AtomicU32,
+    pub refused: AtomicU32,
+    /// Passwords reset by a button (`access_reset.rs`): a tone of its own, so
+    /// that nobody mistakes it for any other action.
+    pub access_reset: AtomicU32,
+    /// Flights and crash clips that have reached the card (`recording.rs`).
+    pub saved: Arc<AtomicU32>,
+    /// Saves still running: the "saved" tone waits until there are none.
+    pub pending: Arc<AtomicU32>,
+}
+impl Cues {
+    pub fn new(saved: Arc<AtomicU32>, pending: Arc<AtomicU32>) -> Self {
+        Self {
+            done: AtomicU32::new(0),
+            refused: AtomicU32::new(0),
+            access_reset: AtomicU32::new(0),
+            saved,
+            pending,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Tone {
@@ -127,6 +158,74 @@ const BUTTON_PRESSED: Pattern = &[Tone {
     on_ms: 120,
     off_ms: 0,
 }];
+/// An action was done: two quick rising notes.
+const ACTION_DONE: Pattern = &[
+    Tone {
+        hz: 1500,
+        on_ms: 60,
+        off_ms: 20,
+    },
+    Tone {
+        hz: 2100,
+        on_ms: 90,
+        off_ms: 0,
+    },
+];
+/// An action was refused: two low notes.
+const ACTION_REFUSED: Pattern = &[
+    Tone {
+        hz: 300,
+        on_ms: 140,
+        off_ms: 80,
+    },
+    Tone {
+        hz: 300,
+        on_ms: 140,
+        off_ms: 0,
+    },
+];
+/// The passwords were reset: a long low note and three high ones, unlike
+/// anything else the beeper says.
+const ACCESS_RESET: Pattern = &[
+    Tone {
+        hz: 440,
+        on_ms: 400,
+        off_ms: 120,
+    },
+    Tone {
+        hz: 1760,
+        on_ms: 90,
+        off_ms: 60,
+    },
+    Tone {
+        hz: 1760,
+        on_ms: 90,
+        off_ms: 60,
+    },
+    Tone {
+        hz: 1760,
+        on_ms: 90,
+        off_ms: 0,
+    },
+];
+/// A flight (or crash clip) has reached the card: it is safe to cut the power.
+const SAVED: Pattern = &[
+    Tone {
+        hz: 1000,
+        on_ms: 70,
+        off_ms: 40,
+    },
+    Tone {
+        hz: 1500,
+        on_ms: 70,
+        off_ms: 40,
+    },
+    Tone {
+        hz: 2000,
+        on_ms: 140,
+        off_ms: 0,
+    },
+];
 const TIME_UNSYNCED: Pattern = &[Tone {
     hz: 2093,
     on_ms: 40,
@@ -201,6 +300,7 @@ pub fn start(
     test_beep: Arc<AtomicBool>,
     report: crate::video::Report,
     run_button: ButtonFn,
+    cues: Arc<Cues>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let Ok(gpio) = Gpio::new() else {
@@ -238,6 +338,12 @@ pub fn start(
         let mut shutdown_triggered = false;
         let mut booted = false;
         let mut last_unsynced_beep = Instant::now();
+        let mut access_reset_heard = cues.access_reset.load(Ordering::Relaxed);
+        let mut heard = (
+            cues.done.load(Ordering::Relaxed),
+            cues.refused.load(Ordering::Relaxed),
+            cues.saved.load(Ordering::Relaxed),
+        );
         while !shutdown.load(Ordering::Relaxed) {
             let settings = store.get();
             if settings.beeper_pin != beeper_want {
@@ -384,17 +490,55 @@ pub fn start(
                     }
                     let config = button.config.clone();
                     let run = run_button.clone();
+                    let cues = cues.clone();
                     thread::spawn(move || match run(&config) {
                         Ok(done) => {
-                            eprintln!("Button on GPIO{} ({:?}): {done}", config.pin, config.action)
+                            eprintln!("Button on GPIO{} ({:?}): {done}", config.pin, config.action);
+                            if config.action == crate::settings::ButtonAction::ResetAccess {
+                                cues.access_reset.fetch_add(1, Ordering::Relaxed);
+                            } else {
+                                cues.done.fetch_add(1, Ordering::Relaxed);
+                            }
                         }
-                        Err(why) => eprintln!(
-                            "Button on GPIO{} ({:?}) did nothing: {why}",
-                            config.pin, config.action
-                        ),
+                        Err(why) => {
+                            eprintln!(
+                                "Button on GPIO{} ({:?}) did nothing: {why}",
+                                config.pin, config.action
+                            );
+                            cues.refused.fetch_add(1, Ordering::Relaxed);
+                        }
                     });
                 }
             }
+            // Tones for what happened elsewhere since the last pass.
+            let now_access_reset = cues.access_reset.load(Ordering::Relaxed);
+            let now_heard = (
+                cues.done.load(Ordering::Relaxed),
+                cues.refused.load(Ordering::Relaxed),
+                cues.saved.load(Ordering::Relaxed),
+            );
+            if let Some(pin) = &mut beeper {
+                if now_heard.0 != heard.0 {
+                    play(pin, ACTION_DONE);
+                }
+                if now_heard.1 != heard.1 {
+                    play(pin, ACTION_REFUSED);
+                }
+                if now_access_reset != access_reset_heard {
+                    play(pin, ACCESS_RESET);
+                }
+                // Only when every copy to the card is finished: a tone that
+                // says "safe to cut the power" must not come early.
+                if now_heard.2 != heard.2 && cues.pending.load(Ordering::Acquire) == 0 {
+                    play(pin, SAVED);
+                    heard.2 = now_heard.2;
+                }
+            } else {
+                heard.2 = now_heard.2;
+            }
+            heard.0 = now_heard.0;
+            heard.1 = now_heard.1;
+            access_reset_heard = now_access_reset;
             thread::sleep(Duration::from_millis(100));
         }
     })

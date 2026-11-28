@@ -93,11 +93,11 @@ when the signal drops. Three animated screens are built in (*Logo loop*, *FPV co
 
 ## Supported goggles
 
-| Goggles | Air unit | Status |
-|---|---|---|
-| **DJI Goggles 3** | O3 Air Unit, O4 Air Unit Pro | ✅ Tested with live HDMI output |
-| DJI Goggles 2 | — | 🧪 Experimental; only the Goggles 3 path is hardware-verified |
-| DJI FPV Goggles V1/V2 | — | 🧪 Experimental, unverified: has not run against real V1/V2 hardware |
+| Goggles | Air unit | Status | Connect to |
+|---|---|---|---|
+| **DJI Goggles 3** | O3 Air Unit, O4 Air Unit Pro | ✅ Tested with live HDMI output | Pi **USB-C** port |
+| DJI Goggles 2 | — | 🧪 Experimental; only the Goggles 3 path is hardware-verified | Pi **USB-C** port |
+| DJI FPV Goggles V1/V2 | — | 🧪 Experimental, unverified: has not run against real V1/V2 hardware | Pi **USB-A** port |
 
 Other systems (for example Walksnail or DJI Goggles N3) have not been tested. Details: [docs/GOGGLES.md](docs/GOGGLES.md).
 

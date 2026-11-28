@@ -14,7 +14,8 @@ measured camera fps and bitrate, the HDMI mode and refresh rate, and the rendere
 fps; the System tab shows the Pi's temperature.
 
 - [Web interface](#web-interface)
-- [Beeper, LEDs & power button](#beeper-leds--power-button)
+- [Goggles type](#goggles-type)
+- [Beeper, LEDs & buttons](#beeper-leds--buttons)
 - [USB - ActionCam Video Player (experimental)](#usb---actioncam-video-player-experimental)
 - [Recording (experimental)](#recording-experimental)
 - [Spectator stream (experimental)](#spectator-stream-experimental)
@@ -23,7 +24,10 @@ fps; the System tab shows the Pi's temperature.
 
 **Password:** the control interface (settings, recordings, Wi-Fi, everything
 except the spectator stream page) needs a password of at least 8 characters. The
-first visit asks you to set one. After 5 wrong passwords in a row, that address
+first visit asks you to set one. Until then the screen shows two QR codes (join
+the Pi's Wi-Fi, open the console) in place of the idle screen, drawn by
+`first_start.rs` / `assets::render_first_start`; the Wi-Fi password is on it only
+while it is the standard one. After 5 wrong passwords in a row, that address
 is locked out for 5 minutes; many wrong passwords from different addresses slow
 the login down for everybody. Everyone logs in again after an update or reboot.
 
@@ -47,6 +51,15 @@ it) and start the Pi. `prepare-pi.sh` then deletes `auth.json`, sets the
 web interface asks for a new control password as on first start. A damaged
 `auth.json` makes the login refuse everybody with a message pointing to this
 reset (the service itself keeps running).
+
+**Reset by button** (since 0.3.54): an extra button (Settings → Beeper, LEDs &
+buttons) with the action **Reset the passwords** does the same without taking
+the card out, when it is held for 10 seconds (the hold cannot be changed). It
+also puts the Pi's Wi-Fi back to the name and password `ungoggled`. Nothing is
+set up by default; a long low note and three short high ones tell that it is
+done; it is refused while an update installs and written to the log
+(`access reset:`). A throwaway instance started with
+`UNGOGGLED_KEEP_SYSTEM_PASSWORD` only drops the control password.
 
 **Start/stop** (System tab) controls USB reception. **Reconnect goggles** (Live
 tab) restarts the USB session. The display controller stays running so it can
@@ -90,7 +103,7 @@ mode. Disable preview to reduce processing and network traffic.
 video (bitrate, camera and TV frame rate), Pi health (temperature, CPU, RAM),
 network (Wi-Fi, Ethernet) and SD card. Touch or hover over a graph to read the
 same moment off all of them. Shading marks periods without live video. Groups can
-be switched off under **Settings → Graphs**. History is held in RAM, sampled once
+be switched off with the chips above the graphs. History is held in RAM, sampled once
 per second; it is cleared when the application restarts and does not write
 continuously to the SD card.
 
@@ -115,11 +128,11 @@ address bar still showing; over HTTPS, once the warning is accepted, it
 installs as a real fullscreen app. Set `--tls-listen ""` to disable it.
 
 **Clock:** air-unit recording timestamps come from the Pi clock. When the Pi's
-clock is off, the browser sets it automatically; **Sync Time** (System tab) does
-the same by hand.
+clock is off, the browser sets it automatically; **Set it from this phone**
+(System tab) does the same by hand.
 
 **System:** reboot or shut down the Pi from the web interface; both ask for
-confirmation first. **Download diagnostics** saves a support bundle.
+confirmation first. **Download diagnostics** saves a support bundle. **Export settings** / **Import settings** save the settings as a small file (no passwords in it) and read one back, for example after flashing a new image; what does not fit this version stays at its default and is listed.
 
 **The log (since 0.3.52):** the Pi keeps its service log on the SD card for 30
 days, also across power cuts, and never more than 100 MB (the oldest part goes
@@ -143,22 +156,28 @@ right once the clock has been set (`clock synced: true`); the Pi has no
 battery-backed clock.
 
 **Terminal:** an optional root shell in the browser, for troubleshooting with
-someone who knows Linux. Off by default; switch it on under **Settings →
-Terminal** and open it from the System tab.
+someone who knows Linux. Off by default; switch it on and open it in the
+Terminal panel of the System tab.
 
-## Beeper, LEDs & buttons
+## Goggles type
 
-**Goggles type (Settings, first panel, since 0.3.52):** *Automatic* tries the
+**Settings tab, Goggles panel (since 0.3.52):** *Automatic* tries the
 Goggles 3 way first and remembers per pair of goggles which way worked; a fixed
 choice (Goggles 3, Goggles 2, FPV Goggles V1/V2) never tries anything else.
 Changing it restarts the receiver. A value of `UNGOGGLED_GOGGLES` in
-`/etc/default/dji-hdmi` still applies while the choice says Automatic.
+`/etc/default/dji-hdmi` still applies while the choice says Automatic. More in
+[GOGGLES.md](GOGGLES.md).
+
+## Beeper, LEDs & buttons
 
 All optional. Goggles, video and HDMI each get a
 distinct happy tone when they connect and a distinct sad tone when they disconnect,
-plus one chime at startup. Defaults are piezo **GPIO6**, shutdown button **GPIO19**
-(NuclearHazard V5 hat, shuts the Pi down when pressed), goggles LED **GPIO17**,
-video LED **GPIO23** and HDMI LED **GPIO24**. Once applied, **Test buzzer** plays a
+plus one chime at startup. A new install has nothing set (**Board: Nothing
+connected**). **Board → NuclearHazard V5 hat** fills in the hat's pins and the usual
+wiring: piezo **GPIO6**, shutdown button **GPIO19** (the hat's button, shuts the Pi
+down when pressed), goggles LED **GPIO17**, video LED **GPIO23** and HDMI LED
+**GPIO24**; **My own wiring** shows every pin to set. A Pi updated from an older
+release keeps the pins it had. Once applied, **Test buzzer** plays a
 short beep to confirm the wiring. The three status LEDs are plain (non-addressable)
 LEDs, each wired to its own GPIO with a series resistor; each simply lights up
 while its own state (goggles attached, video live, HDMI connected) is true, and
@@ -169,7 +188,11 @@ wrong date.
 
 **Extra buttons (since 0.3.52):** up to four more momentary switches, each with
 one action: shut the Pi down, reboot it, save the last 30 seconds, start/stop a
-recording, restart the receiver, or run a script. Wire each between its GPIO pin
+recording, restart the receiver, replay the last 30 seconds on the screen, switch
+the spectator stream on or off, stop a replay or USB video, show the next idle
+screen, or run a script. With a beeper, a done action gives two quick rising
+notes and a refused one two low notes; a flight that has reached the card gives
+three rising notes. Wire each between its GPIO pin
 and a ground (GND) pin and add it under **Settings → Beeper, LEDs & buttons →
 Add a button**. Each button has a hold time (tap, 1, 2, 3 or 5 seconds);
 shutdown and reboot start with 2 seconds so a knock in a bag does nothing. A
@@ -195,6 +218,17 @@ mkdir -p /var/lib/dji-hdmi/button-scripts
 printf '#!/bin/sh\nsystemctl restart NetworkManager\n' > /var/lib/dji-hdmi/button-scripts/wifi-restart.sh
 chmod +x /var/lib/dji-hdmi/button-scripts/wifi-restart.sh
 ```
+
+## Touch screen (DSI)
+
+A touch screen on the Pi's ribbon-cable port (DSI), such as the Waveshare 4.3" (800 x 480) or the official 7" screen, shows the same web console as a phone: tap, drag to scroll (a flick glides on), tabs at the bottom, and a quick sideways swipe goes to the next or previous tab. **Settings › Touch screen** has the switch (on from the start; without a screen it does nothing), the size (Small, Normal, Large, Huge) and a status line. The console on the screen signs itself in; nothing new is reachable over Wi-Fi without the password.
+
+- **Keyboard:** tapping a text field brings up an on-screen keyboard: German QWERTZ with ä ö ü ß or English QWERTY (globe key, remembered), Shift (twice for caps lock), `?123` for digits and every symbol a Wi-Fi password can hold, Delete (hold to repeat), Enter (confirms the form) and a key that puts the keyboard away.
+- **Software:** the screen needs Chromium and a small display server (Xorg with its framebuffer and touch drivers) on the Pi. New SD-card images have both. On an updated Pi, join a Wi-Fi with internet (Settings › Wi-Fi) and tap **Install the touch screen software** (about 180 MB download, 420 MB on the card; the display server alone about 8 MB and 20 MB).
+- **Not on the screen:** downloads, choosing files and the spectator page (use a phone). Help pages open on the screen with a Close button.
+- **The live picture comes first:** the browser and the display server run at low priority and never take the HDMI output; while a live picture runs the browser may use at most one CPU core, and it is paused when memory runs short.
+- **Two HDMI monitors:** a monitor without the ungoggled picture stays black. With the output port on Automatic, the picture (and a playing video) moves to the other monitor when its monitor is unplugged; plugging it in again does not take the picture back.
+- **Log:** `journalctl -u dji-hdmi | grep "touch panel"` shows what the screen does (found, display server and browser started, restarted, memory, CPU quota while live); `grep "HDMI:"` shows where the picture went and when the other outputs were set black.
 
 ## USB - ActionCam Video Player (experimental)
 
@@ -236,22 +270,26 @@ pre-allocation can starve the decoder before it even starts (see
 Four independent ways to capture the live goggles feed to the SD card
 exactly as received (no re-encoding). The switches are under **Settings →
 Recording**, the buttons on the **Live** tab, and every saved file is listed
-under **Recordings** on the **Videos** tab, with download, deletion, and playback
+under **Recordings** on the **Videos** tab, with download (MP4), share (phones), deletion, and playback
 on the HDMI output, each with a thumbnail:
 
 - **Auto-record every flight**: a toggle. While on, every live session is
-  buffered in RAM (under the runtime tmpfs, not the SD card) for as long as
-  the feed lasts, and saved to the SD card the moment the feed drops — no
-  start/stop needed. Keeps the 5 most recent flights; the oldest is deleted
-  automatically once a new one is saved.
+  buffered in RAM (under the runtime tmpfs, not the SD card) and saved to
+  the SD card in parts of about a minute (each part starts at a keyframe, so
+  it plays on its own; `flight-<stamp>.mp4`, `-2`, `-3`, ...) and when the
+  feed drops — no start/stop needed. Cutting the power without a shutdown
+  loses about the last minute. Keeps the 5 most recent flights (all parts
+  of a flight count as one); the oldest is deleted automatically once a new
+  one is saved.
 - **Crash buffer (last 30 seconds)**: a toggle, like the goggles' own
   instant-replay. The ~30 s ring buffer always runs in the background at low
   memory cost regardless of this setting; turning it on makes a feed drop
   (e.g. a crash) auto-save it, with no button to press. Keeps the 3 most
   recent clips, a separate rotation from the 5 kept flights.
 - **Start recording** / **Stop recording**: manual, writes straight to the
-  SD card as it records, independent of the toggles above (all can run at
-  once).
+  SD card as it records (as a raw stream, so a cut power loses nothing; it
+  becomes an MP4 when stopped), independent of the toggles above (all can
+  run at once).
 - **Save last 30 seconds now**: grabs the current ~30 s ring buffer on
   demand, independent of the crash-buffer toggle, for a moment you did not
   plan to record and the feed never dropped for.
@@ -278,17 +316,21 @@ Lets phones and tablets connected to the Pi's own Wi-Fi watch the live feed
 in a plain browser, at `/watch.html`, separately from the HDMI output. This
 is not the goggles' own low-latency link the pilot flies with — only
 something extra for bystanders, with a latency of a second or two. Off by
-default; turn it on under **Spectator stream** (Live tab), with a quality choice:
-**High quality** relays the original goggles stream unmodified (close to the HDMI
+default; turn it on with the **Spectator stream** switch (Live tab), with a quality choice:
+**Original** relays the original goggles stream unmodified (close to the HDMI
 picture, but only realistic for one or two viewers at once, since every
-viewer costs roughly that much of the Pi's own Wi-Fi bandwidth); **Low quality**
+viewer costs roughly that much of the Pi's own Wi-Fi bandwidth); **Reduced**
 decodes and re-encodes at a lower resolution and bitrate in software, to let
-the Pi's own Wi-Fi carry more simultaneous viewers at reduced quality. No
+the Pi's own Wi-Fi carry more simultaneous viewers at reduced quality (it can
+disturb the picture on the TV, because the Pi has to do the extra work). The
+panel shows how many people are watching right now. No
 protocol choice changes that trade-off between viewer count and quality:
 the Pi's own Wi-Fi radio is the actual limit (roughly 50–100 Mbit/s total,
 shared with the web interface itself), not the streaming method.
 **Show QR codes for spectators** gives bystanders one code to join the Wi-Fi and
-one to open the stream page. The stream page never asks for the control password.
+one to open the stream page. The stream page never asks for the control password
+and opens over plain `http://` (since 0.3.54), so a phone does not meet the
+browser's certificate warning; the console itself stays on HTTPS.
 
 Delivered as MPEG-TS over one long-lived HTTP connection, decoded in the
 browser with [mpegts.js](https://github.com/xqq/mpegts.js) (shipped with the
@@ -297,9 +339,8 @@ without internet), not HLS: HLS's segment files add several seconds of latency t
 cannot be configured away, which defeats the point for live FPV spectating.
 The GStreamer muxing pipeline and `mpegts.js` playback were verified
 end-to-end in a real browser against synthetic test video; not against the
-live goggles feed on real hardware. **Low quality** additionally needs
-`gstreamer1.0-plugins-ugly` (for its software H.264 encoder), which is not
-yet offered as an offline-installable update bundle the way mpv is — a Pi
-on an older image needs `apt install gstreamer1.0-plugins-ugly` for that
-quality level specifically; **High quality** needs nothing beyond what
-every image already has.
+live goggles feed on real hardware. **Reduced** additionally needs
+`gstreamer1.0-plugins-ugly` (for its software H.264 encoder), which the flash
+image contains. A Pi set up from an older image and never reflashed may lack it;
+`apt install gstreamer1.0-plugins-ugly` adds it. **Original** needs nothing
+beyond what every image already has.

@@ -148,10 +148,10 @@ after success.
 
 ## Release checking (Nextcloud, not GitHub)
 
-`web/src/releases.ts`'s GitHub check is deliberately disabled (`endpoint = ""`)
-and must stay that way until this fork's license status with the upstream
-project is resolved — see the project memory on this. Checking or installing
-from the upstream repository would silently overwrite every change made here.
+The console does not check GitHub for updates. The fork's license question with
+the upstream project is settled (MIT), but this fork's releases are published on
+a Nextcloud share, and checking or installing from the upstream repository
+would silently overwrite every change made here.
 
 The active mechanism is `web/src/nextcloud.ts`: the browser reads
 `latest.json` and the update file directly from a public Nextcloud share via
@@ -170,13 +170,36 @@ in the share root:
 {
   "version": "0.3.23",
   "file": "ungoggled-0.3.23.update.tar.gz",
-  "notes": ["Short, non-technical bullet", "Another one"]
+  "notes": ["Short, non-technical bullet", "Another one"],
+  "sha256": "optional, hex SHA-256 of the update file"
 }
 ```
 
-`notes` are shown verbatim in the update UI and should read like the wiki's
-Updates page (`web/public/wiki.html#updates`) — plain, user-facing language,
-no internals (e.g. "WebUI Rework", "Goggles 2 Support (experimental)"), not
-a copy of `CHANGELOG.md`. Add the same bullets to that wiki page's history
-list so it stays a complete, readable record for someone who wasn't there
-for the development.
+With `sha256` the browser compares the downloaded file with it before uploading it
+to the Pi, so a truncated download fails with a clear message on the phone. If the
+download fails, the update panel offers the share's plain download link instead
+(save the file with the phone's browser, then choose it in the upload box).
+
+`notes` are shown verbatim in the update UI: plain, user-facing language, no
+internals (e.g. "WebUI Rework", "Goggles 2 Support (experimental)"). They are
+written once, in the `### In short` list at the top of the version's section in
+`CHANGELOG.md` (details go under `### Details`). From that list
+`python3 scripts/version.py --latest-json > latest.json` produces the file for
+the share, and `python3 scripts/version.py --update-wiki` appends the same bullets
+to the "What's new" list of the wiki's Updates page (between the existing items
+and the `<!-- news:end -->` marker; running it twice does nothing).
+
+**The same bullets are the cards of the console's "what's new" sheet**
+(`web/src/notes.ts`, `walkthrough.ts`): the web build reads the newest section of
+`CHANGELOG.md` and puts its `### In short` list into the bundle, so the sheet
+always shows the notes of the version that is running, whichever way the Pi got
+it. Write each bullet as **`Short title. One or two sentences. [tab/id]`**:
+the first sentence (60 characters at most) is the card's title, the rest its
+text, and the `[tab/id]` at the very end names the panel "Show me" jumps to (one
+of the `PANELS` in `web/src/walkthrough.ts`, e.g. `[live/recording]`,
+`[settings/hardware]`; leave it out when there is no panel). `version.py` drops
+the hint from `latest.json` and the wiki. One topic per bullet, no markup,
+nothing a pilot cannot see or use (no fixes in the background). A test
+(`web/tests/walkthrough.test.mjs`) checks the newest section: title length,
+known hints, no markup. The sheet opens by itself only once the section carries
+a version number, i.e. after `## Unreleased` has been renamed for the release.

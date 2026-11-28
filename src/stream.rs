@@ -137,15 +137,18 @@ impl Controller {
     }
     /// A receiver for MPEG-TS bytes, if a relay is currently running.
     pub fn subscribe(&self) -> Option<broadcast::Receiver<Vec<u8>>> {
-        self.0
-            .lock()
-            .unwrap()
-            .relay
-            .as_ref()
-            .map(|r| r.tx.subscribe())
+        self.0.lock_ok().relay.as_ref().map(|r| r.tx.subscribe())
     }
     pub fn running(&self) -> bool {
         self.0.lock_ok().relay.is_some()
+    }
+    /// How many spectators are connected right now (0 when no relay runs).
+    pub fn viewers(&self) -> usize {
+        self.0
+            .lock_ok()
+            .relay
+            .as_ref()
+            .map_or(0, |r| r.tx.receiver_count())
     }
 }
 
@@ -172,8 +175,22 @@ fn patch_sps_level(nal: &[u8]) -> std::borrow::Cow<'_, [u8]> {
 fn spawn(quality: Quality) -> Result<Relay> {
     start(relay_command(quality), quality)
 }
+/// How far the reduced-quality relay steps back for everything else on the
+/// Pi (the live picture's decoder feeds, the display, the receiver): it
+/// decodes and encodes in software, which on a Pi 4 can otherwise take the
+/// CPU the live pipeline needs. The spectators get fewer frames before the
+/// pilot's HDMI picture gets any trouble.
+const REDUCED_NICE: &str = "15";
+
 fn relay_command(quality: Quality) -> Command {
-    let mut cmd = Command::new("gst-launch-1.0");
+    let mut cmd = match quality {
+        Quality::High => Command::new("gst-launch-1.0"),
+        Quality::Event => {
+            let mut nice = Command::new("nice");
+            nice.args(["-n", REDUCED_NICE, "gst-launch-1.0"]);
+            nice
+        }
+    };
     cmd.args(["fdsrc", "fd=0", "!", "h264parse", "config-interval=-1", "!"]);
     match quality {
         Quality::High => {}
@@ -182,17 +199,23 @@ fn relay_command(quality: Quality) -> Command {
             // already owns the Pi's one hardware decoder, which typically
             // cannot serve two concurrent sessions.
             cmd.args([
+                // Two threads at most: the other two cores stay free.
                 "avdec_h264",
+                "max-threads=2",
                 "!",
                 "videoconvert",
                 "!",
+                // Nearest-neighbour: cheap, and good enough for a 480p picture
+                // on a phone.
                 "videoscale",
+                "method=nearest-neighbour",
                 "!",
                 "videorate",
                 "!",
                 "video/x-raw,width=854,height=480,framerate=15/1",
                 "!",
                 "x264enc",
+                "threads=2",
                 "tune=zerolatency",
                 "speed-preset=ultrafast",
                 "bitrate=1500",
@@ -281,6 +304,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_reduced_relay_steps_back_for_the_live_picture_and_the_original_does_not() {
+        let reduced = relay_command(Quality::Event);
+        assert_eq!(reduced.get_program(), "nice");
+        let args: Vec<String> = reduced
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(&args[..3], ["-n", REDUCED_NICE, "gst-launch-1.0"]);
+        for must in ["avdec_h264", "max-threads=2", "threads=2", "x264enc"] {
+            assert!(args.iter().any(|a| a == must), "{must} in {args:?}");
+        }
+        let original = relay_command(Quality::High);
+        assert_eq!(original.get_program(), "gst-launch-1.0");
+        let args: Vec<String> = original
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            !args.iter().any(|a| a == "avdec_h264"),
+            "the original is only remuxed"
+        );
+    }
+
+    #[test]
     fn sps_level_is_patched_down() {
         // profile_idc=0x64 (High), constraint=0x00, level_idc=0x34 (5.2).
         let sps = [0, 0, 1, 0x67, 0x64, 0, 0x34, 0xac];
@@ -307,7 +354,13 @@ mod tests {
     #[test]
     fn units_reach_the_relay_and_its_output_reaches_subscribers() {
         let c = fake("cat", &[]);
+        assert_eq!(c.viewers(), 0, "nobody watching yet");
         let mut rx = c.subscribe().expect("relay running");
+        assert_eq!(c.viewers(), 1, "one spectator connected");
+        let second = c.subscribe().expect("relay running");
+        assert_eq!(c.viewers(), 2);
+        drop(second);
+        assert_eq!(c.viewers(), 1, "a spectator who left is not counted");
         let unit = nal(0x65, 9, 40);
         c.feed(&unit);
         let mut got = Vec::new();

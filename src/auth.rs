@@ -143,6 +143,11 @@ pub struct Store {
     path: PathBuf,
     creds: Arc<Mutex<Option<Credentials>>>,
     sessions: Arc<Mutex<HashSet<String>>>,
+    /// The touch panel's own session (`panel/`): the browser on the Pi itself
+    /// logs in with it, never with the password. Accepted only from loopback
+    /// (`authenticated`), so the token is worthless anywhere else even if it
+    /// leaked, and dropped whenever the panel stops.
+    panel: Arc<Mutex<Option<String>>>,
     attempts: Arc<Mutex<HashMap<IpAddr, Attempts>>>,
     /// Times of recent wrong passwords from any address (`GLOBAL_WINDOW`).
     recent_failures: Arc<Mutex<VecDeque<Instant>>>,
@@ -180,6 +185,7 @@ impl Store {
             path,
             creds: Arc::new(Mutex::new(creds)),
             sessions: Arc::new(Mutex::new(HashSet::new())),
+            panel: Arc::new(Mutex::new(None)),
             attempts: Arc::new(Mutex::new(HashMap::new())),
             recent_failures: Arc::new(Mutex::new(VecDeque::new())),
             checking: Arc::new(Mutex::new(())),
@@ -302,7 +308,30 @@ impl Store {
     pub fn set_password(&self, password: &str) -> Result<()> {
         let creds = Self::new_credentials(password)?;
         self.store(&mut self.creds.lock_ok(), creds)?;
+        self.sign_everyone_out();
+        Ok(())
+    }
+    /// Every session ends, the panel's too (the panel signs itself in again).
+    fn sign_everyone_out(&self) {
         self.sessions.lock_ok().clear();
+        *self.panel.lock_ok() = None;
+    }
+    /// Forgotten password (the `reset-password` file, or a button held for ten
+    /// seconds): removes `auth.json` so that the next visit sets a new password
+    /// as on first start, signs every session out and forgets the lockouts. A
+    /// damaged file goes the same way.
+    pub fn reset(&self) -> Result<()> {
+        let mut slot = self.creds.lock_ok();
+        match fs::remove_file(&self.path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("remove {:?}", self.path)),
+        }
+        *slot = None;
+        self.damaged.store(false, Ordering::Relaxed);
+        self.sign_everyone_out();
+        self.attempts.lock_ok().clear();
+        self.recent_failures.lock_ok().clear();
         Ok(())
     }
     /// First-time setup: stores `password` only if nothing is configured yet,
@@ -315,14 +344,13 @@ impl Store {
             return Ok(false);
         }
         self.store(&mut slot, creds)?;
-        self.sessions.lock_ok().clear();
+        self.sign_everyone_out();
         Ok(true)
     }
     /// The Pi's root/SSH password does not yet match the control password.
     pub fn needs_system_sync(&self) -> bool {
         self.creds
-            .lock()
-            .unwrap()
+            .lock_ok()
             .as_ref()
             .is_some_and(|c| !c.system_synced)
     }
@@ -360,14 +388,96 @@ impl Store {
     pub fn logout(&self, token: &str) {
         self.sessions.lock_ok().remove(token);
     }
-    pub fn authenticated(&self, token: Option<&str>) -> bool {
-        token.is_some_and(|t| self.sessions.lock_ok().contains(t))
+    /// `token` is a session of someone who logged in, or the panel's session
+    /// and the request comes from the Pi itself (`peer` is loopback).
+    pub fn authenticated(&self, token: Option<&str>, peer: IpAddr) -> bool {
+        let Some(token) = token else {
+            return false;
+        };
+        self.sessions.lock_ok().contains(token)
+            || (peer.is_loopback()
+                && self
+                    .panel
+                    .lock_ok()
+                    .as_deref()
+                    .is_some_and(|p| tokens_equal(p, token)))
+    }
+    /// A new session for the touch panel's browser, replacing the one before.
+    pub fn login_panel(&self) -> Result<String> {
+        let token = random_token()?;
+        *self.panel.lock_ok() = Some(token.clone());
+        Ok(token)
+    }
+    /// `token` is still the panel's session (not signed out by a password change).
+    pub fn panel_session_is(&self, token: &str) -> bool {
+        self.panel
+            .lock_ok()
+            .as_deref()
+            .is_some_and(|p| tokens_equal(p, token))
+    }
+    /// The panel stopped: its session ends with it.
+    pub fn logout_panel(&self) {
+        *self.panel.lock_ok() = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone on the Wi-Fi.
+    const WIFI: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 10));
+    const LOOPBACK: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+
+    #[test]
+    fn the_panel_session_works_only_from_the_pi_itself() {
+        let store = store("panel");
+        store.set_password("panel-test-password").unwrap();
+        let token = store.login_panel().unwrap();
+        assert!(store.authenticated(Some(&token), LOOPBACK));
+        assert!(
+            store.authenticated(Some(&token), "::1".parse().unwrap()),
+            "IPv6 loopback too"
+        );
+        assert!(
+            !store.authenticated(Some(&token), WIFI),
+            "worthless from the Wi-Fi, even if it leaked"
+        );
+        assert!(store.panel_session_is(&token));
+        // A new panel session replaces the old one.
+        let next = store.login_panel().unwrap();
+        assert!(!store.authenticated(Some(&token), LOOPBACK));
+        assert!(store.authenticated(Some(&next), LOOPBACK));
+        store.logout_panel();
+        assert!(!store.authenticated(Some(&next), LOOPBACK));
+        assert!(!store.panel_session_is(&next));
+        // Nothing but a token that was issued gets in.
+        assert!(!store.authenticated(Some(""), LOOPBACK));
+        assert!(!store.authenticated(None, LOOPBACK));
+    }
+
+    #[test]
+    fn a_password_change_or_reset_ends_the_panel_session_too() {
+        let store = store("panel-change");
+        store.set_password("first-password").unwrap();
+        let token = store.login_panel().unwrap();
+        store.set_password("second-password").unwrap();
+        assert!(!store.authenticated(Some(&token), LOOPBACK));
+        assert!(!store.panel_session_is(&token));
+        let token = store.login_panel().unwrap();
+        store.reset().unwrap();
+        assert!(!store.authenticated(Some(&token), LOOPBACK));
+    }
+
+    #[test]
+    fn an_ordinary_session_works_from_anywhere() {
+        let store = store("ordinary");
+        store.set_password("ordinary-password").unwrap();
+        let token = store.login().unwrap();
+        assert!(store.authenticated(Some(&token), WIFI));
+        assert!(store.authenticated(Some(&token), LOOPBACK));
+        assert!(!store.panel_session_is(&token));
+    }
 
     fn scratch(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -409,11 +519,11 @@ mod tests {
         let store = store("login");
         store.set_password("x").unwrap();
         let token = store.login().unwrap();
-        assert!(store.authenticated(Some(&token)));
-        assert!(!store.authenticated(Some("not-a-real-token")));
-        assert!(!store.authenticated(None));
+        assert!(store.authenticated(Some(&token), WIFI));
+        assert!(!store.authenticated(Some("not-a-real-token"), WIFI));
+        assert!(!store.authenticated(None, WIFI));
         store.logout(&token);
-        assert!(!store.authenticated(Some(&token)));
+        assert!(!store.authenticated(Some(&token), WIFI));
     }
 
     #[test]
@@ -421,11 +531,43 @@ mod tests {
         let store = store("change");
         store.set_password("first").unwrap();
         let token = store.login().unwrap();
-        assert!(store.authenticated(Some(&token)));
+        assert!(store.authenticated(Some(&token), WIFI));
         store.set_password("second").unwrap();
-        assert!(!store.authenticated(Some(&token)));
+        assert!(!store.authenticated(Some(&token), WIFI));
         assert!(!store.verify("first"));
         assert!(store.verify("second"));
+    }
+
+    #[test]
+    fn a_reset_forgets_the_password_the_sessions_and_the_lockouts() {
+        let dir = scratch("reset");
+        let store = Store::open(&dir).unwrap();
+        store.set_password("first").unwrap();
+        let token = store.login().unwrap();
+        let ip: IpAddr = "203.0.113.2".parse().unwrap();
+        for _ in 0..MAX_ATTEMPTS {
+            store.record_failure(ip);
+        }
+        assert!(store.locked_out(ip).is_some());
+        assert!(dir.join("auth.json").exists());
+        store.reset().unwrap();
+        assert!(!dir.join("auth.json").exists());
+        assert!(!store.configured());
+        assert!(!store.authenticated(Some(&token), WIFI));
+        assert!(store.locked_out(ip).is_none());
+        // As on first start: the next visit sets a new password.
+        assert!(store.set_password_if_unset("second").unwrap());
+        assert!(store.verify("second"));
+        assert!(!store.verify("first"));
+        // Nothing to remove is fine, and a damaged file goes the same way.
+        store.reset().unwrap();
+        store.reset().unwrap();
+        fs::write(dir.join("auth.json"), "{\"salt\": \"ab").unwrap();
+        let damaged = Store::open(&dir).unwrap();
+        assert!(damaged.damaged());
+        damaged.reset().unwrap();
+        assert!(!damaged.damaged());
+        assert!(!damaged.configured());
     }
 
     #[test]
@@ -518,13 +660,8 @@ mod tests {
             store.record_failure(ip);
         }
         // Weeks later: the old failures are forgotten, one typo is just one.
-        store
-            .attempts
-            .lock()
-            .unwrap()
-            .get_mut(&ip)
-            .unwrap()
-            .last_failure = Some(Instant::now() - LOCKOUT - Duration::from_secs(1));
+        store.attempts.lock_ok().get_mut(&ip).unwrap().last_failure =
+            Some(Instant::now() - LOCKOUT - Duration::from_secs(1));
         store.record_failure(ip);
         assert!(store.locked_out(ip).is_none());
     }

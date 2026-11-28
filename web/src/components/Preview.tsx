@@ -3,10 +3,13 @@ export function Preview({
   enabled,
   fallback,
   state,
+  interval = 200,
 }: {
   enabled: boolean;
   fallback?: string;
   state: string;
+  /** Milliseconds between two pictures. */
+  interval?: number;
 }) {
   const [src, setSrc] = useState<string | null>(null);
   const current = useRef<string | null>(null);
@@ -34,7 +37,7 @@ export function Preview({
       } catch {
         /* Status polling reports network errors. */
       }
-      if (!disposed) timer = setTimeout(poll, 200);
+      if (!disposed) timer = setTimeout(poll, interval);
     }
     if (enabled) void poll();
     return () => {
@@ -44,7 +47,7 @@ export function Preview({
       if (current.current) URL.revokeObjectURL(current.current);
       current.current = null;
     };
-  }, [enabled]);
+  }, [enabled, interval]);
   return (
     <div className="video">
       {enabled && src ? (

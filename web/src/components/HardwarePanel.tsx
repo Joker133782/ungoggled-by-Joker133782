@@ -31,7 +31,20 @@ const ACTIONS: { value: ButtonAction; label: string; hold: string }[] = [
   { value: "save_clip", label: "Save the last 30 seconds", hold: "0" },
   { value: "toggle_recording", label: "Start / stop recording", hold: "0" },
   { value: "restart_receiver", label: "Restart the receiver", hold: "1000" },
+  {
+    value: "replay_clip",
+    label: "Replay the last 30 seconds on the screen",
+    hold: "0",
+  },
+  { value: "toggle_stream", label: "Spectator stream on / off", hold: "0" },
+  { value: "stop_playback", label: "Stop the replay or USB video", hold: "0" },
+  { value: "next_idle_screen", label: "Next idle screen", hold: "0" },
   { value: "script", label: "Run a script", hold: "0" },
+  {
+    value: "reset_access",
+    label: "Reset the passwords (hold 10 s)",
+    hold: "10000",
+  },
 ];
 const HOLDS = [
   { value: "0", label: "Tap" },
@@ -39,6 +52,7 @@ const HOLDS = [
   { value: "2000", label: "Hold 2 s" },
   { value: "3000", label: "Hold 3 s" },
   { value: "5000", label: "Hold 5 s" },
+  { value: "10000", label: "Hold 10 s" },
 ];
 const SCRIPT_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/;
 function buttonDraftOf(b: GpioButton): ButtonDraft {
@@ -106,6 +120,30 @@ const FIELDS = [
     error: "HDMI LED pin must be a GPIO number between 2 and 27.",
   },
 ] as const;
+/** What is wired to the pins: nothing, the NuclearHazard V5 hat, or something of your own. */
+type Board = "none" | "hat" | "custom";
+const BOARDS: { value: Board; label: string }[] = [
+  { value: "none", label: "Nothing connected" },
+  { value: "hat", label: "NuclearHazard V5 hat" },
+  { value: "custom", label: "My own wiring" },
+];
+function boardOf(d: Draft): Board {
+  if (FIELDS.every((f) => !d[f.enabled])) return "none";
+  if (FIELDS.every((f) => d[f.enabled] && d[f.pin] === String(f.defaultPin))) {
+    return "hat";
+  }
+  return "custom";
+}
+/** The pins of a board, as a draft patch (the extra buttons stay as they are). */
+function boardPatch(board: Board): Partial<Draft> {
+  if (board === "custom") return {};
+  const patch: Record<string, boolean | string> = {};
+  for (const f of FIELDS) {
+    patch[f.enabled] = board === "hat";
+    patch[f.pin] = board === "hat" ? String(f.defaultPin) : "";
+  }
+  return patch as Partial<Draft>;
+}
 export function HardwarePanel({
   settings,
   onSave,
@@ -119,10 +157,17 @@ export function HardwarePanel({
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState("");
+  // The pick of the Board list; "My own wiring" with every pin off is a pick
+  // the pins alone cannot show, so it is kept here and not derived.
+  const [board, setBoard] = useState<Board | null>(null);
   useEffect(() => {
-    if (settings && !draft) setDraft(draftOf(settings));
+    if (settings && !draft) {
+      const d = draftOf(settings);
+      setDraft(d);
+      setBoard(boardOf(d));
+    }
   }, [settings, draft]);
-  if (!settings || !draft) return null;
+  if (!settings || !draft || !board) return null;
   const dirty = JSON.stringify(draft) !== JSON.stringify(draftOf(settings));
   async function apply() {
     if (!settings || !draft) return;
@@ -191,50 +236,88 @@ export function HardwarePanel({
     }
   }
   return (
-    <section className="panel hardware">
+    <section className="panel hardware" id="hardware">
       <PanelHead
         icon={<IconChip />}
         title="Beeper, LEDs & buttons"
         wiki="hardware"
       />
-      <p className="help">
-        BCM pin numbers.{" "}
-        <a href="/wiki.html#gpio-pinout" target="_blank" rel="noreferrer">
-          Pinout &amp; wiring
-        </a>
-      </p>
-      <div className="hardware-fields">
-        {FIELDS.map((f) => (
-          <Fragment key={f.enabled}>
-            <label className="toggle">
-              <input
-                type="checkbox"
-                checked={draft[f.enabled]}
-                disabled={disabled}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    [f.enabled]: e.target.checked,
-                    ...(e.target.checked && draft[f.pin] === ""
-                      ? { [f.pin]: String(f.defaultPin) }
-                      : {}),
-                  })
-                }
-              />
-              {f.label}
-            </label>
-            <input
-              type="number"
-              min={2}
-              max={27}
-              aria-label={f.label}
-              disabled={disabled || !draft[f.enabled]}
-              value={draft[f.pin]}
-              onChange={(e) => setDraft({ ...draft, [f.pin]: e.target.value })}
-            />
-          </Fragment>
+      <label htmlFor="board">Board</label>
+      <select
+        id="board"
+        disabled={disabled}
+        value={board}
+        onChange={(e) => {
+          const next = e.target.value as Board;
+          setBoard(next);
+          setDraft({ ...draft, ...boardPatch(next) });
+        }}
+      >
+        {BOARDS.map((b) => (
+          <option key={b.value} value={b.value}>
+            {b.label}
+          </option>
         ))}
-      </div>
+      </select>
+      {board === "none" && (
+        <p className="help">No beeper or LEDs. Extra buttons work anyway.</p>
+      )}
+      {board === "hat" && (
+        <p className="help">
+          The hat's shutdown button, and a beeper and LEDs on the usual pins.{" "}
+          <a href="/wiki.html#gpio-pinout" target="_blank" rel="noreferrer">
+            Pinout &amp; wiring
+          </a>
+        </p>
+      )}
+      {board !== "none" && (
+        <>
+          {board === "custom" && (
+            <p className="help">
+              BCM pin numbers.{" "}
+              <a href="/wiki.html#gpio-pinout" target="_blank" rel="noreferrer">
+                Pinout &amp; wiring
+              </a>
+            </p>
+          )}
+          <div className="hardware-fields">
+            {FIELDS.map((f) => (
+              <Fragment key={f.enabled}>
+                <label className="toggle">
+                  <input
+                    type="checkbox"
+                    checked={draft[f.enabled]}
+                    disabled={disabled}
+                    onChange={(e) => {
+                      if (board === "hat") setBoard("custom");
+                      setDraft({
+                        ...draft,
+                        [f.enabled]: e.target.checked,
+                        ...(e.target.checked && draft[f.pin] === ""
+                          ? { [f.pin]: String(f.defaultPin) }
+                          : {}),
+                      });
+                    }}
+                  />
+                  {f.label}
+                </label>
+                <input
+                  type="number"
+                  min={2}
+                  max={27}
+                  aria-label={f.label}
+                  disabled={disabled || !draft[f.enabled]}
+                  value={draft[f.pin]}
+                  onChange={(e) => {
+                    if (board === "hat") setBoard("custom");
+                    setDraft({ ...draft, [f.pin]: e.target.value });
+                  }}
+                />
+              </Fragment>
+            ))}
+          </div>
+        </>
+      )}
       <h3 className="subhead">Extra buttons</h3>
       <p className="help">
         Switch between a GPIO pin and GND, one action each.{" "}
@@ -284,7 +367,7 @@ export function HardwarePanel({
                 </select>
                 <select
                   aria-label={`Button ${i + 1} hold time`}
-                  disabled={disabled}
+                  disabled={disabled || b.action === "reset_access"}
                   value={b.hold}
                   onChange={(e) => set({ hold: e.target.value })}
                 >
@@ -322,6 +405,15 @@ export function HardwarePanel({
             );
           })}
         </div>
+      )}
+      {draft.buttons.some((b) => b.action === "reset_access") && (
+        <p className="help">
+          Held for 10 s, the reset removes the console password and puts the
+          Wi-Fi and SSH passwords back to “ungoggled”.{" "}
+          <a href="/wiki.html#password-reset" target="_blank" rel="noreferrer">
+            Details
+          </a>
+        </p>
       )}
       <div className="actions">
         <button

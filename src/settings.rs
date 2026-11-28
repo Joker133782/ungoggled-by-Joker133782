@@ -22,8 +22,21 @@ pub enum ButtonAction {
     ToggleRecording,
     /// Restart the goggles receiver (the "Restart" button of the web interface).
     RestartReceiver,
+    /// Show the last 30 seconds of the picture on the screen again.
+    ReplayClip,
+    /// Switch the spectator stream on or off.
+    ToggleStream,
+    /// Back from a video played on the screen (a replay, a USB clip).
+    StopPlayback,
+    /// The next picture or video of the idle-screen library.
+    NextIdleScreen,
     /// Run an executable from `button-scripts/` in the data directory.
     Script,
+    /// Forgotten passwords: remove the control password and put the Wi-Fi and
+    /// SSH passwords back to `ungoggled` (the `reset-password` file on the
+    /// boot partition, without taking the card out). Only ever with the
+    /// fixed hold `ACCESS_RESET_HOLD_MS`.
+    ResetAccess,
 }
 /// A momentary switch between a GPIO pin and ground.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -42,6 +55,9 @@ pub struct GpioButton {
 }
 pub const MAX_BUTTONS: usize = 4;
 pub const MAX_HOLD_MS: u32 = 10_000;
+/// A button that resets the passwords is held this long, always: a knock in a
+/// bag or a bounce must never get near it.
+pub const ACCESS_RESET_HOLD_MS: u32 = 10_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -59,10 +75,11 @@ pub struct Settings {
     pub hdmi_connector: Option<u32>,
     pub fallback_image: Option<String>,
     pub preview_enabled: bool,
-    /// BCM GPIO pin driving a piezo beeper; defaults to GPIO6.
+    /// BCM GPIO pin driving a piezo beeper. None on a new install (nothing
+    /// connected); the console's "Board" choice fills in the NuclearHazard
+    /// hat's pins (`hardware::DEFAULT_*_PIN`).
     pub beeper_pin: Option<u8>,
-    /// BCM GPIO pin for a shutdown button; defaults to the NuclearHazard hat's
-    /// power button (GPIO19, active low).
+    /// BCM GPIO pin for a shutdown button (active low).
     pub power_button_pin: Option<u8>,
     /// BCM GPIO pin driving a plain LED that lights while the goggles are attached.
     pub goggles_led_pin: Option<u8>,
@@ -112,6 +129,19 @@ pub struct Settings {
     pub stretch_live: bool,
     /// The same for a video played from a USB drive.
     pub stretch_usb: bool,
+    /// Show the web interface on a touch panel on the DSI port (`panel/`). On
+    /// by default: without a panel or without the browser nothing happens, so
+    /// whoever plugs one in gets the interface on it without looking for a switch.
+    pub panel_enabled: bool,
+    /// How big the web interface is drawn on the panel, in percent
+    /// (`PANEL_SCALES`): a 4.3" panel with 800x480 pixels needs it bigger than
+    /// a 7" one with the same pixels.
+    pub panel_scale: u32,
+}
+/// The sizes the panel offers (percent).
+pub const PANEL_SCALES: [u32; 4] = [100, 125, 150, 175];
+pub fn valid_panel_scale(scale: u32) -> bool {
+    PANEL_SCALES.contains(&scale)
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -121,11 +151,11 @@ impl Default for Settings {
             hdmi_connector: None,
             fallback_image: Some("default-loop.h264".into()),
             preview_enabled: true,
-            beeper_pin: Some(crate::hardware::DEFAULT_BEEPER_PIN),
-            power_button_pin: Some(crate::hardware::DEFAULT_POWER_BUTTON_PIN),
-            goggles_led_pin: Some(crate::hardware::DEFAULT_GOGGLES_LED_PIN),
-            video_led_pin: Some(crate::hardware::DEFAULT_VIDEO_LED_PIN),
-            hdmi_led_pin: Some(crate::hardware::DEFAULT_HDMI_LED_PIN),
+            beeper_pin: None,
+            power_button_pin: None,
+            goggles_led_pin: None,
+            video_led_pin: None,
+            hdmi_led_pin: None,
             beep_until_time_synced: false,
             buttons: Vec::new(),
             stream_enabled: false,
@@ -137,6 +167,8 @@ impl Default for Settings {
             terminal_enabled: false,
             stretch_live: false,
             stretch_usb: false,
+            panel_enabled: true,
+            panel_scale: 125,
         }
     }
 }
@@ -195,7 +227,7 @@ impl Store {
             write_if_changed(&crate::assets::thumb_path(&dir.join("images"), id), poster)?;
         }
         let value = match fs::read(dir.join("settings.json")) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(bytes) => match parse_stored(&bytes) {
                 Ok(value) => value,
                 // A damaged or hand-edited file (or one written by a newer
                 // release) must not keep the service from starting: no picture
@@ -221,29 +253,7 @@ impl Store {
         self.value.lock_ok().clone()
     }
     pub fn save(&self, value: Settings) -> Result<()> {
-        if !valid_mode(&value.hdmi_mode) {
-            bail!("Invalid HDMI mode");
-        }
-        if !valid_stream_quality(&value.stream_quality) {
-            bail!("Invalid stream quality");
-        }
-        if !valid_goggles(&value.goggles) {
-            bail!("Invalid goggles type");
-        }
-        if let Some(id) = &value.fallback_image
-            && (!valid_id(id) || !self.dir.join("images").join(id).is_file())
-        {
-            bail!("Unknown fallback image");
-        }
-        validate_buttons(&value.buttons)?;
-        let configured = configured_pins(&value);
-        if configured.iter().any(|&p| !valid_pin(p)) {
-            bail!("GPIO pins must be between 2 and 27");
-        }
-        let distinct: std::collections::HashSet<u8> = configured.iter().copied().collect();
-        if distinct.len() != configured.len() {
-            bail!("GPIO pins must all be different");
-        }
+        validate(&value, &self.dir.join("images"))?;
         // Serialize concurrent saves together with the file replacement.
         let mut current = self.value.lock_ok();
         atomic_write(
@@ -253,6 +263,51 @@ impl Store {
         *current = value;
         Ok(())
     }
+}
+/// `s` with the NuclearHazard hat's pins (what every settings file that existed
+/// meant before the hat became optional); the rest as it is.
+fn with_hat_pins(mut s: Settings) -> Settings {
+    s.beeper_pin = Some(crate::hardware::DEFAULT_BEEPER_PIN);
+    s.power_button_pin = Some(crate::hardware::DEFAULT_POWER_BUTTON_PIN);
+    s.goggles_led_pin = Some(crate::hardware::DEFAULT_GOGGLES_LED_PIN);
+    s.video_led_pin = Some(crate::hardware::DEFAULT_VIDEO_LED_PIN);
+    s.hdmi_led_pin = Some(crate::hardware::DEFAULT_HDMI_LED_PIN);
+    s
+}
+/// The pin keys and what a settings file that does not name them meant before
+/// the NuclearHazard hat became optional: its pins (a missing key took the
+/// default then). Without this an update would switch the hat's beeper, button
+/// and LEDs off for an install whose file predates one of the keys.
+const LEGACY_PINS: [(&str, u8); 5] = [
+    ("beeper_pin", crate::hardware::DEFAULT_BEEPER_PIN),
+    (
+        "power_button_pin",
+        crate::hardware::DEFAULT_POWER_BUTTON_PIN,
+    ),
+    ("goggles_led_pin", crate::hardware::DEFAULT_GOGGLES_LED_PIN),
+    ("video_led_pin", crate::hardware::DEFAULT_VIDEO_LED_PIN),
+    ("hdmi_led_pin", crate::hardware::DEFAULT_HDMI_LED_PIN),
+];
+/// The legacy pin for every pin key a stored settings object lacks. An empty
+/// object is not a stored file (nothing to keep), a key that is there, even as
+/// `null` (switched off), stays as it is.
+fn fill_legacy_pins(object: &mut serde_json::Map<String, serde_json::Value>) {
+    if object.is_empty() {
+        return;
+    }
+    for (key, pin) in LEGACY_PINS {
+        object
+            .entry(key)
+            .or_insert_with(|| serde_json::Value::from(pin));
+    }
+}
+/// A `settings.json` that exists, read as the current schema.
+fn parse_stored(bytes: &[u8]) -> serde_json::Result<Settings> {
+    let mut value: serde_json::Value = serde_json::from_slice(bytes)?;
+    if let Some(object) = value.as_object_mut() {
+        fill_legacy_pins(object);
+    }
+    serde_json::from_value(value)
 }
 /// `settings.json` could not be read as the current schema: keep a copy of it
 /// (`settings.json.bad-<time>`, the newest three), take over every field the
@@ -286,7 +341,7 @@ fn recover_damaged(dir: &Path, why: &str) -> Settings {
         .ok()
         .and_then(|_| fs::read(&migrated).ok())
         .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
-        .unwrap_or_default();
+        .unwrap_or_else(|| with_hat_pins(Settings::default()));
     let _ = fs::remove_file(&migrated);
     if let Ok(bytes) = serde_json::to_vec_pretty(&recovered) {
         let _ = atomic_write(&path, &bytes);
@@ -336,6 +391,9 @@ pub fn validate_buttons(buttons: &[GpioButton]) -> Result<()> {
         if b.hold_ms > MAX_HOLD_MS {
             bail!("A button can be held for 10 seconds at most");
         }
+        if b.action == ButtonAction::ResetAccess && b.hold_ms != ACCESS_RESET_HOLD_MS {
+            bail!("A button that resets the passwords is held for 10 seconds");
+        }
         match (&b.action, &b.script) {
             (ButtonAction::Script, Some(name)) if valid_script_name(name) => {}
             (ButtonAction::Script, _) => {
@@ -352,6 +410,19 @@ pub fn valid_goggles(mode: &str) -> bool {
 }
 pub fn valid_stream_quality(quality: &str) -> bool {
     matches!(quality, "high" | "event")
+}
+/// A progressive mode 3840 pixels or more across at 50 Hz or more ("3840x2160@60"):
+/// only the first HDMI port can do it and it needs a good cable; a screen or
+/// cable that cannot blanks the output until the Pi is restarted.
+pub fn is_4k60(mode: &str) -> bool {
+    let Some((size, rate)) = mode.split_once('@') else {
+        return false;
+    };
+    let width = size
+        .split_once('x')
+        .and_then(|(w, _)| w.parse::<u32>().ok());
+    let hz = rate.parse::<u32>().ok(); // an interlaced "60i" does not parse
+    width.is_some_and(|w| w >= 3840) && hz.is_some_and(|r| r >= 50)
 }
 pub fn valid_mode(mode: &str) -> bool {
     if mode == "auto" {
@@ -447,117 +518,162 @@ pub fn atomic_write_mode(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     fs::File::open(path.parent().unwrap())?.sync_all()?;
     Ok(())
 }
-fn pin(value: &serde_json::Value) -> Option<u8> {
-    value
-        .as_u64()
-        .and_then(|v| u8::try_from(v).ok())
-        .filter(|&p| valid_pin(p))
+/// The settings that have a rule beyond "is the right type"; every other
+/// setting is carried over as it is.
+const RULED: [&str; 11] = [
+    "hdmi_mode",
+    "stream_quality",
+    "goggles",
+    "fallback_image",
+    "buttons",
+    "beeper_pin",
+    "power_button_pin",
+    "goggles_led_pin",
+    "video_led_pin",
+    "hdmi_led_pin",
+    "panel_scale",
+];
+/// The rule of one setting. `images`: the directory the idle-screen library
+/// lives in.
+fn field_rule(key: &str, value: &Settings, images: &Path) -> Result<()> {
+    let pin_ok = |p: Option<u8>| p.is_none_or(valid_pin);
+    match key {
+        "hdmi_mode" if !valid_mode(&value.hdmi_mode) => bail!("Invalid HDMI mode"),
+        "stream_quality" if !valid_stream_quality(&value.stream_quality) => {
+            bail!("Invalid stream quality")
+        }
+        "goggles" if !valid_goggles(&value.goggles) => bail!("Invalid goggles type"),
+        "fallback_image"
+            if value
+                .fallback_image
+                .as_ref()
+                .is_some_and(|id| !valid_id(id) || !images.join(id).is_file()) =>
+        {
+            bail!("Unknown fallback image")
+        }
+        "buttons" => {
+            validate_buttons(&value.buttons)?;
+            if value.buttons.iter().any(|b| !valid_pin(b.pin)) {
+                bail!("GPIO pins must be between 2 and 27");
+            }
+        }
+        "beeper_pin" if !pin_ok(value.beeper_pin) => bail!("GPIO pins must be between 2 and 27"),
+        "power_button_pin" if !pin_ok(value.power_button_pin) => {
+            bail!("GPIO pins must be between 2 and 27")
+        }
+        "goggles_led_pin" if !pin_ok(value.goggles_led_pin) => {
+            bail!("GPIO pins must be between 2 and 27")
+        }
+        "video_led_pin" if !pin_ok(value.video_led_pin) => {
+            bail!("GPIO pins must be between 2 and 27")
+        }
+        "hdmi_led_pin" if !pin_ok(value.hdmi_led_pin) => {
+            bail!("GPIO pins must be between 2 and 27")
+        }
+        "panel_scale" if !valid_panel_scale(value.panel_scale) => {
+            bail!("Unknown size for the touch screen")
+        }
+        _ => {}
+    }
+    Ok(())
+}
+/// Every rule of every setting, one by one (but not that pins differ from each
+/// other, see `validate`).
+fn validate_fields(value: &Settings, images: &Path) -> Result<()> {
+    RULED
+        .iter()
+        .try_for_each(|key| field_rule(key, value, images))
+}
+/// The whole set of rules, as `Store::save` applies them.
+fn validate(value: &Settings, images: &Path) -> Result<()> {
+    validate_fields(value, images)?;
+    let configured = configured_pins(value);
+    let distinct: std::collections::HashSet<u8> = configured.iter().copied().collect();
+    if distinct.len() != configured.len() {
+        bail!("GPIO pins must all be different");
+    }
+    Ok(())
 }
 /// Stable updater entry point. Each release owns migration into its own schema.
 /// Preserve recognized compatible values; report fields that need defaults.
+///
+/// Generic on purpose: start from the defaults, put every key of the old file
+/// in on its own, and keep it only if the whole object still reads as
+/// `Settings` and passes the field rules. A field added later is carried over
+/// without anybody having to remember a migration arm for it (the missing arm
+/// for `hdmi_connector` once reset that setting at every update).
 pub fn migrate(data_dir: &Path, output: &Path) -> Result<Vec<String>> {
     let old: serde_json::Value = match fs::read(data_dir.join("settings.json")) {
         Ok(bytes) => serde_json::from_slice(&bytes)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
         Err(e) => return Err(e.into()),
     };
-    let object = old
+    let (next, warnings) = merge_into_defaults(&old, &data_dir.join("images"))?;
+    atomic_write(output, &serde_json::to_vec_pretty(&next)?)?;
+    Ok(warnings)
+}
+/// Settings that came from somewhere else (an older release, a backup from
+/// another Pi): `bytes` is a `settings.json`. What does not fit this release
+/// is replaced by its default; the warnings say what. Nothing is saved here.
+pub fn parse_import(bytes: &[u8], images: &Path) -> Result<(Settings, Vec<String>)> {
+    anyhow::ensure!(
+        bytes.len() <= 64 * 1024,
+        "That file is too big to be a settings file"
+    );
+    let value: serde_json::Value = serde_json::from_slice(bytes)
+        .map_err(|_| anyhow::anyhow!("That is not a settings file (not valid JSON)"))?;
+    anyhow::ensure!(
+        value.as_object().is_some_and(|o| !o.is_empty()),
+        "That is not a settings file"
+    );
+    let (settings, mut warnings) = merge_into_defaults(&value, images)?;
+    // A file from another Pi must not arm the password reset unnoticed.
+    if settings
+        .buttons
+        .iter()
+        .any(|b| b.action == ButtonAction::ResetAccess)
+    {
+        warnings.push(
+            "buttons: this file has a button that resets the passwords (held for 10 seconds)"
+                .into(),
+        );
+    }
+    Ok((settings, warnings))
+}
+/// The defaults with every value of `old` that is still valid put over them.
+fn merge_into_defaults(old: &serde_json::Value, images: &Path) -> Result<(Settings, Vec<String>)> {
+    let mut object = old
         .as_object()
-        .ok_or_else(|| anyhow::anyhow!("Settings file must contain an object"))?;
-    let mut next = Settings::default();
+        .ok_or_else(|| anyhow::anyhow!("Settings file must contain an object"))?
+        .clone();
+    fill_legacy_pins(&mut object);
+    let serde_json::Value::Object(mut merged) = serde_json::to_value(Settings::default())? else {
+        unreachable!("Settings serialises as an object");
+    };
     let mut warnings = Vec::new();
-    for (key, value) in object {
-        let accepted = match key.as_str() {
-            "goggles" => value
-                .as_str()
-                .filter(|v| valid_goggles(v))
-                .map(|v| next.goggles = v.into())
-                .is_some(),
-            "hdmi_mode" => value
-                .as_str()
-                .filter(|v| valid_mode(v))
-                .map(|v| next.hdmi_mode = v.into())
-                .is_some(),
-            "hdmi_connector" if value.is_null() => {
-                next.hdmi_connector = None;
-                true
-            }
-            "hdmi_connector" => value
-                .as_u64()
-                .and_then(|v| u32::try_from(v).ok())
-                .map(|v| next.hdmi_connector = Some(v))
-                .is_some(),
-            "preview_enabled" => value.as_bool().map(|v| next.preview_enabled = v).is_some(),
-            "fallback_image" if value.is_null() => {
-                next.fallback_image = None;
-                true
-            }
-            "fallback_image" => value
-                .as_str()
-                .filter(|v| valid_id(v) && data_dir.join("images").join(v).is_file())
-                .map(|v| next.fallback_image = Some(v.into()))
-                .is_some(),
-            "beeper_pin" if value.is_null() => {
-                next.beeper_pin = None;
-                true
-            }
-            "beeper_pin" => pin(value).map(|v| next.beeper_pin = Some(v)).is_some(),
-            "power_button_pin" if value.is_null() => {
-                next.power_button_pin = None;
-                true
-            }
-            "power_button_pin" => pin(value)
-                .map(|v| next.power_button_pin = Some(v))
-                .is_some(),
-            "goggles_led_pin" if value.is_null() => {
-                next.goggles_led_pin = None;
-                true
-            }
-            "goggles_led_pin" => pin(value).map(|v| next.goggles_led_pin = Some(v)).is_some(),
-            "video_led_pin" if value.is_null() => {
-                next.video_led_pin = None;
-                true
-            }
-            "video_led_pin" => pin(value).map(|v| next.video_led_pin = Some(v)).is_some(),
-            "hdmi_led_pin" if value.is_null() => {
-                next.hdmi_led_pin = None;
-                true
-            }
-            "hdmi_led_pin" => pin(value).map(|v| next.hdmi_led_pin = Some(v)).is_some(),
-            "beep_until_time_synced" => value
-                .as_bool()
-                .map(|v| next.beep_until_time_synced = v)
-                .is_some(),
-            "buttons" => serde_json::from_value::<Vec<GpioButton>>(value.clone())
-                .ok()
-                .filter(|v| validate_buttons(v).is_ok())
-                .map(|v| next.buttons = v)
-                .is_some(),
-            "stream_enabled" => value.as_bool().map(|v| next.stream_enabled = v).is_some(),
-            "stream_quality" => value
-                .as_str()
-                .filter(|v| valid_stream_quality(v))
-                .map(|v| next.stream_quality = v.into())
-                .is_some(),
-            "auto_record" => value.as_bool().map(|v| next.auto_record = v).is_some(),
-            "crash_buffer" => value.as_bool().map(|v| next.crash_buffer = v).is_some(),
-            "record_to_usb" => value.as_bool().map(|v| next.record_to_usb = v).is_some(),
-            "wifi_always_ap" => value.as_bool().map(|v| next.wifi_always_ap = v).is_some(),
-            "terminal_enabled" => value.as_bool().map(|v| next.terminal_enabled = v).is_some(),
-            "stretch_live" => value.as_bool().map(|v| next.stretch_live = v).is_some(),
-            "stretch_usb" => value.as_bool().map(|v| next.stretch_usb = v).is_some(),
-            _ => false,
+    for (key, value) in &object {
+        let Some(slot) = merged.get_mut(key) else {
+            warnings.push(format!(
+                "{key}: not compatible with this release; default used"
+            ));
+            continue;
         };
+        let kept = std::mem::replace(slot, value.clone());
+        let accepted =
+            serde_json::from_value::<Settings>(serde_json::Value::Object(merged.clone()))
+                .is_ok_and(|candidate| field_rule(key, &candidate, images).is_ok());
         if !accepted {
+            merged.insert(key.clone(), kept);
             warnings.push(format!(
                 "{key}: not compatible with this release; default used"
             ));
         }
     }
+    let mut next: Settings = serde_json::from_value(serde_json::Value::Object(merged))?;
     if next
         .fallback_image
         .as_ref()
-        .is_some_and(|id| !data_dir.join("images").join(id).is_file())
+        .is_some_and(|id| !images.join(id).is_file())
     {
         next.fallback_image = None;
     }
@@ -566,16 +682,12 @@ pub fn migrate(data_dir: &Path, output: &Path) -> Result<Vec<String>> {
     let configured = configured_pins(&next);
     let distinct: std::collections::HashSet<u8> = configured.iter().copied().collect();
     if distinct.len() != configured.len() {
-        next.beeper_pin = Settings::default().beeper_pin;
-        next.power_button_pin = Settings::default().power_button_pin;
-        next.goggles_led_pin = Settings::default().goggles_led_pin;
-        next.video_led_pin = Settings::default().video_led_pin;
-        next.hdmi_led_pin = Settings::default().hdmi_led_pin;
+        // A file that existed meant the hat's pins for what it did not name.
+        next = with_hat_pins(next);
         next.buttons.clear();
         warnings.push("conflicting GPIO pins; defaults used".into());
     }
-    atomic_write(output, &serde_json::to_vec_pretty(&next)?)?;
-    Ok(warnings)
+    Ok((next, warnings))
 }
 
 #[cfg(test)]
@@ -606,22 +718,97 @@ mod tests {
         }
     }
     #[test]
-    fn default_gpio_pins() {
+    fn a_new_install_has_no_pin_set() {
         let s = Settings::default();
-        assert_eq!(s.beeper_pin, Some(crate::hardware::DEFAULT_BEEPER_PIN));
         assert_eq!(
-            s.power_button_pin,
+            [
+                s.beeper_pin,
+                s.power_button_pin,
+                s.goggles_led_pin,
+                s.video_led_pin,
+                s.hdmi_led_pin
+            ],
+            [None; 5]
+        );
+        assert!(s.buttons.is_empty());
+        // The first start writes exactly that.
+        let f = crate::update::tests::Fixture::new();
+        let store = Store::open(f.0.clone()).unwrap();
+        assert_eq!(store.get(), Settings::default());
+    }
+    /// A file written before the hat became optional kept the hat's pins for
+    /// every key it did not name; an update must not switch them off.
+    #[test]
+    fn a_stored_file_without_a_pin_key_keeps_the_hat_pins() {
+        let hat = [
+            Some(crate::hardware::DEFAULT_BEEPER_PIN),
+            Some(crate::hardware::DEFAULT_POWER_BUTTON_PIN),
+            Some(crate::hardware::DEFAULT_GOGGLES_LED_PIN),
+            Some(crate::hardware::DEFAULT_VIDEO_LED_PIN),
+            Some(crate::hardware::DEFAULT_HDMI_LED_PIN),
+        ];
+        let pins = |s: &Settings| {
+            [
+                s.beeper_pin,
+                s.power_button_pin,
+                s.goggles_led_pin,
+                s.video_led_pin,
+                s.hdmi_led_pin,
+            ]
+        };
+        // Start (the file is read as it is) ...
+        let f = crate::update::tests::Fixture::new();
+        fs::write(f.0.join("settings.json"), br#"{"stream_enabled":true}"#).unwrap();
+        let store = Store::open(f.0.clone()).unwrap();
+        assert_eq!(pins(&store.get()), hat);
+        assert!(store.get().stream_enabled);
+        // ... update (migration) and import of such a file ...
+        let output = f.0.join("migrated.json");
+        assert!(migrate(&f.0, &output).unwrap().is_empty());
+        let migrated: Settings = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(pins(&migrated), hat);
+        let (imported, warnings) =
+            parse_import(br#"{"stream_enabled":true}"#, &f.0.join("images")).unwrap();
+        assert!(warnings.is_empty());
+        assert_eq!(pins(&imported), hat);
+        // ... but a key that is there stays: off (null) is a choice, a pin is a pin.
+        let source = br#"{"beeper_pin":null,"power_button_pin":3,"goggles_led_pin":null,
+            "video_led_pin":null,"hdmi_led_pin":null}"#;
+        fs::write(f.0.join("settings.json"), source).unwrap();
+        assert!(migrate(&f.0, &output).unwrap().is_empty());
+        let migrated: Settings = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(pins(&migrated), [None, Some(3), None, None, None]);
+        let store = Store::open(f.0.clone()).unwrap();
+        assert_eq!(pins(&store.get()), [None, Some(3), None, None, None]);
+        // An empty object is no stored file: the defaults of a new install.
+        let (empty, _) = merge_into_defaults(&serde_json::json!({}), &f.0.join("images")).unwrap();
+        assert_eq!(pins(&empty), [None; 5]);
+    }
+    #[test]
+    fn a_file_beyond_reading_keeps_the_hat_pins_and_an_import_warns_about_a_reset_button() {
+        // Not JSON at all: a settings file existed, so the hat's pins, as before.
+        let f = crate::update::tests::Fixture::new();
+        fs::write(f.0.join("settings.json"), b"{ not json").unwrap();
+        let store = Store::open(f.0.clone()).unwrap();
+        assert_eq!(
+            store.get().beeper_pin,
+            Some(crate::hardware::DEFAULT_BEEPER_PIN)
+        );
+        assert_eq!(
+            store.get().power_button_pin,
             Some(crate::hardware::DEFAULT_POWER_BUTTON_PIN)
         );
-        assert_eq!(
-            s.goggles_led_pin,
-            Some(crate::hardware::DEFAULT_GOGGLES_LED_PIN)
+        // A file from another Pi must not arm the password reset unnoticed.
+        let images = f.0.join("images");
+        let with = br#"{"buttons":[{"pin":5,"action":"reset_access","hold_ms":10000}]}"#;
+        let (imported, warnings) = parse_import(with, &images).unwrap();
+        assert_eq!(imported.buttons.len(), 1);
+        assert!(
+            warnings.iter().any(|w| w.contains("resets the passwords")),
+            "{warnings:?}"
         );
-        assert_eq!(
-            s.video_led_pin,
-            Some(crate::hardware::DEFAULT_VIDEO_LED_PIN)
-        );
-        assert_eq!(s.hdmi_led_pin, Some(crate::hardware::DEFAULT_HDMI_LED_PIN));
+        let without = br#"{"buttons":[{"pin":5,"action":"reboot","hold_ms":2000}]}"#;
+        assert!(parse_import(without, &images).unwrap().1.is_empty());
     }
     #[test]
     fn rejects_out_of_range_and_conflicting_pins() {
@@ -682,10 +869,14 @@ mod tests {
         let warnings = migrate(&f.0, &output).unwrap();
         assert!(warnings.iter().any(|w| w.contains("conflicting")));
         let migrated: Settings = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
-        assert_eq!(migrated.beeper_pin, Settings::default().beeper_pin);
+        // A file that existed: the hat's pins, as before pins became optional.
+        assert_eq!(
+            migrated.beeper_pin,
+            Some(crate::hardware::DEFAULT_BEEPER_PIN)
+        );
         assert_eq!(
             migrated.power_button_pin,
-            Settings::default().power_button_pin
+            Some(crate::hardware::DEFAULT_POWER_BUTTON_PIN)
         );
     }
     /// Every field of the current schema has to survive a migration to the
@@ -724,6 +915,8 @@ mod tests {
             terminal_enabled: true,
             stretch_live: true,
             stretch_usb: true,
+            panel_enabled: false,
+            panel_scale: 150,
         };
         let defaults = serde_json::to_value(Settings::default()).unwrap();
         let wanted = serde_json::to_value(&custom).unwrap();
@@ -749,6 +942,34 @@ mod tests {
         assert_eq!(migrated.hdmi_connector, None);
         fs::write(f.0.join("settings.json"), br#"{"hdmi_connector":"x"}"#).unwrap();
         assert_eq!(migrate(&f.0, &output).unwrap().len(), 1);
+    }
+    /// The panel switch is on for a settings file from before it existed (an
+    /// update), and an "off" survives the next update.
+    #[test]
+    fn the_touch_panel_is_on_unless_switched_off() {
+        assert!(Settings::default().panel_enabled);
+        let f = crate::update::tests::Fixture::new();
+        let output = f.0.join("migrated.json");
+        fs::write(f.0.join("settings.json"), br#"{"stretch_usb":true}"#).unwrap();
+        assert!(migrate(&f.0, &output).unwrap().is_empty());
+        let migrated: Settings = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert!(migrated.panel_enabled, "an older file gets the default");
+        fs::write(f.0.join("settings.json"), br#"{"panel_enabled":false}"#).unwrap();
+        assert!(migrate(&f.0, &output).unwrap().is_empty());
+        let migrated: Settings = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert!(!migrated.panel_enabled);
+        // Read straight from a stored file too (no migration step).
+        assert!(
+            parse_stored(br#"{"stretch_usb":true}"#)
+                .unwrap()
+                .panel_enabled
+        );
+        // A size this release does not offer falls back to the default.
+        fs::write(f.0.join("settings.json"), br#"{"panel_scale":333}"#).unwrap();
+        assert_eq!(migrate(&f.0, &output).unwrap().len(), 1);
+        let migrated: Settings = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(migrated.panel_scale, 125);
+        assert!(valid_panel_scale(150) && !valid_panel_scale(0));
     }
     #[test]
     fn terminal_is_off_by_default_and_survives_migration() {
@@ -936,8 +1157,12 @@ mod tests {
     #[test]
     fn button_settings_are_validated() {
         let store = temp_store("buttons-validate");
+        // The hat's pins are set, so a button can clash with each of them.
         let with = |buttons: Vec<GpioButton>| Settings {
             buttons,
+            beeper_pin: Some(crate::hardware::DEFAULT_BEEPER_PIN),
+            power_button_pin: Some(crate::hardware::DEFAULT_POWER_BUTTON_PIN),
+            goggles_led_pin: Some(crate::hardware::DEFAULT_GOGGLES_LED_PIN),
             ..store.get()
         };
         // Pin clash with an LED (17), with the power button (19), between two.
@@ -975,6 +1200,20 @@ mod tests {
             ..button(5, ButtonAction::Shutdown)
         };
         assert!(store.save(with(vec![held_forever])).is_err());
+        // The password reset is held for exactly ten seconds, never less.
+        for hold_ms in [0, 2000, 9999] {
+            let quick = GpioButton {
+                hold_ms,
+                ..button(5, ButtonAction::ResetAccess)
+            };
+            assert!(store.save(with(vec![quick])).is_err(), "{hold_ms}");
+        }
+        let reset = GpioButton {
+            hold_ms: ACCESS_RESET_HOLD_MS,
+            ..button(5, ButtonAction::ResetAccess)
+        };
+        store.save(with(vec![reset])).unwrap();
+        store.save(with(Vec::new())).unwrap();
         // Scripts: a plain file name, only for script buttons.
         for bad in ["", "../x", "a/b", ".hidden", "a b", "x;rm"] {
             let b = GpioButton {
@@ -1088,7 +1327,8 @@ mod tests {
         // Not JSON at all.
         fs::write(dir.join("settings.json"), "{ this is not json").unwrap();
         let store = Store::open(dir.clone()).unwrap();
-        assert_eq!(store.get(), Settings::default());
+        // A file existed: the hat's pins, as before pins became optional.
+        assert_eq!(store.get(), with_hat_pins(Settings::default()));
         let copies: Vec<_> = fs::read_dir(&dir)
             .unwrap()
             .flatten()
@@ -1104,7 +1344,7 @@ mod tests {
         assert_eq!(
             serde_json::from_slice::<Settings>(&fs::read(dir.join("settings.json")).unwrap())
                 .unwrap(),
-            Settings::default()
+            with_hat_pins(Settings::default())
         );
         assert!(!dir.join("settings.json.migrated").exists());
     }
@@ -1138,5 +1378,245 @@ mod tests {
             })
             .count();
         assert!(copies <= 3, "{copies} copies");
+    }
+
+    #[test]
+    fn only_progressive_4k_at_50_hz_or_more_counts_as_4k60() {
+        for yes in [
+            "3840x2160@60",
+            "3840x2160@50",
+            "4096x2160@60",
+            "3840x2880@60",
+        ] {
+            assert!(is_4k60(yes), "{yes}");
+        }
+        for no in [
+            "3840x2160@30",
+            "2560x1440@144",
+            "1920x1080@60",
+            "3840x2160@60i",
+            "auto",
+            "",
+            "x@",
+            "3840x2160",
+        ] {
+            assert!(!is_4k60(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn every_button_action_has_a_stable_name() {
+        for (name, action) in [
+            ("shutdown", ButtonAction::Shutdown),
+            ("reboot", ButtonAction::Reboot),
+            ("save_clip", ButtonAction::SaveClip),
+            ("toggle_recording", ButtonAction::ToggleRecording),
+            ("restart_receiver", ButtonAction::RestartReceiver),
+            ("replay_clip", ButtonAction::ReplayClip),
+            ("toggle_stream", ButtonAction::ToggleStream),
+            ("stop_playback", ButtonAction::StopPlayback),
+            ("next_idle_screen", ButtonAction::NextIdleScreen),
+            ("script", ButtonAction::Script),
+            ("reset_access", ButtonAction::ResetAccess),
+        ] {
+            let button: GpioButton =
+                serde_json::from_str(&format!(r#"{{"pin":26,"action":"{name}"}}"#)).unwrap();
+            assert_eq!(button.action, action, "{name}");
+            assert_eq!(serde_json::to_value(action).unwrap(), name);
+        }
+    }
+
+    #[test]
+    fn an_imported_file_is_read_as_tolerantly_as_an_update_reads_it() {
+        let dir = std::env::temp_dir().join(format!("ungoggled-import-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("images")).unwrap();
+        let images = dir.join("images");
+        // An export of this release comes back unchanged.
+        let mine = Settings {
+            auto_record: true,
+            hdmi_connector: Some(44),
+            stream_quality: "event".into(),
+            // The built-in idle videos are not in this test directory.
+            fallback_image: None,
+            ..Settings::default()
+        };
+        let (got, warnings) =
+            parse_import(&serde_json::to_vec_pretty(&mine).unwrap(), &images).unwrap();
+        assert_eq!(got, mine);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        // A file from elsewhere: good values kept, bad and unknown ones named.
+        let (got, warnings) = parse_import(
+            br#"{"crash_buffer":true,"beeper_pin":99,"fallback_image":"gone.png","future_thing":1}"#,
+            &images,
+        )
+        .unwrap();
+        assert!(got.crash_buffer);
+        assert_eq!(got.beeper_pin, Settings::default().beeper_pin);
+        assert_eq!(got.fallback_image, None);
+        for key in ["beeper_pin", "fallback_image", "future_thing"] {
+            assert!(
+                warnings.iter().any(|w| w.starts_with(&format!("{key}:"))),
+                "{key}: {warnings:?}"
+            );
+        }
+        // Not a settings file at all.
+        for bad in [&b"not json"[..], b"[1,2]", b"{}", b"\"text\"", b"null"] {
+            assert!(parse_import(bad, &images).is_err(), "{bad:?}");
+        }
+        assert!(parse_import(&vec![b' '; 70_000], &images).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_is_generic_and_rejects_bad_values_one_field_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("ungoggled-generic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("images")).unwrap();
+        let out = dir.join("out.json");
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"hdmi_connector":44,"stream_quality":"bogus","auto_record":true,
+                "beeper_pin":99,"stretch_live":"yes","hdmi_led_pin":null,"nonsense":1}"#,
+        )
+        .unwrap();
+        let warnings = migrate(&dir, &out).unwrap();
+        let got: Settings = serde_json::from_slice(&fs::read(&out).unwrap()).unwrap();
+        assert_eq!(got.hdmi_connector, Some(44), "a good value is carried over");
+        assert!(got.auto_record);
+        assert_eq!(got.hdmi_led_pin, None, "null for an optional pin is kept");
+        assert_eq!(
+            got.stream_quality, "high",
+            "a bad value falls back to the default"
+        );
+        assert_eq!(got.beeper_pin, Settings::default().beeper_pin);
+        assert!(!got.stretch_live, "wrong type: default");
+        for key in ["stream_quality", "beeper_pin", "stretch_live", "nonsense"] {
+            assert!(
+                warnings.iter().any(|w| w.starts_with(&format!("{key}:"))),
+                "{key}: {warnings:?}"
+            );
+        }
+        assert_eq!(warnings.len(), 4, "{warnings:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+/// The same setting lives in more than one hand-kept place; a field that is in
+/// the Rust struct but not in the web types or the screenshot mock is how
+/// "Fix missing auto_record field in TypeScript Settings type" happened.
+#[cfg(test)]
+mod schema_copies {
+    use super::*;
+
+    const TYPES_TS: &str = include_str!("../web/src/types.ts");
+    const MOCK_API: &str = include_str!("../scripts/readme-screenshots/mock_api.py");
+    const DIAG_RS: &str = include_str!("diag.rs");
+
+    /// The part of the mock that answers `/api/settings` (`def settings()`).
+    fn mock_settings_function() -> &'static str {
+        let from = MOCK_API
+            .find("def settings()")
+            .expect("mock has no settings()");
+        let body = &MOCK_API[from..];
+        body.find("\n\n\ndef ").map_or(body, |end| &body[..end])
+    }
+
+    /// The status keys diag.rs reads: the `WATCHED` list, and what the
+    /// heartbeat summary and the power code look up (`num("k")`, `int("k")`,
+    /// `text("k")`, `s["k"]`, `event.get("k")`). Taken from the source itself,
+    /// so a key added there is checked without anybody remembering this test.
+    fn status_keys_read_by_diag() -> Vec<String> {
+        let mut keys = Vec::new();
+        let watched = DIAG_RS
+            .split("const WATCHED")
+            .nth(1)
+            .and_then(|s| s.split("];").next())
+            .expect("no WATCHED list in diag.rs");
+        keys.extend(watched.split('"').skip(1).step_by(2).map(str::to_owned));
+        // Only the part before the tests: their own fixtures are not reads.
+        let code = DIAG_RS.split("#[cfg(test)]").next().unwrap_or(DIAG_RS);
+        for marker in [
+            "num(\"",
+            "int(\"",
+            "text(\"",
+            "s[\"",
+            "event.get(\"",
+            "event[\"",
+        ] {
+            for chunk in code.split(marker).skip(1) {
+                if let Some(key) = chunk.split('"').next()
+                    && !key.is_empty()
+                    && key
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
+                {
+                    keys.push(key.to_owned());
+                }
+            }
+        }
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+
+    /// The property names of `export type <name> = { ... };` in types.ts.
+    fn ts_keys(name: &str) -> Vec<String> {
+        let start = TYPES_TS
+            .find(&format!("export type {name} = {{"))
+            .unwrap_or_else(|| panic!("no type {name} in types.ts"));
+        let body = &TYPES_TS[start..];
+        let end = body.find("\n};").expect("type does not end");
+        body[..end]
+            .lines()
+            .skip(1)
+            .filter_map(|line| {
+                let line = line.trim();
+                let (key, _) = line.split_once(':')?;
+                let key = key.trim_end_matches('?');
+                (!key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+                    .then(|| key.to_owned())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_setting_is_in_the_web_types_and_the_screenshot_mock() {
+        let json = serde_json::to_value(Settings::default()).unwrap();
+        let in_ts = ts_keys("Settings");
+        for key in json.as_object().unwrap().keys() {
+            assert!(
+                in_ts.contains(key),
+                "setting `{key}` is missing from `type Settings` in web/src/types.ts"
+            );
+            assert!(
+                mock_settings_function().contains(&format!("\"{key}\"")),
+                "setting `{key}` is missing from `def settings()` in scripts/readme-screenshots/mock_api.py"
+            );
+        }
+        for key in &in_ts {
+            assert!(
+                json.get(key).is_some(),
+                "`{key}` is in the web `Settings` type but not a setting any more"
+            );
+        }
+    }
+
+    /// The status is an untyped JSON object that events are merged into; the
+    /// keys the log and the beeper read from it must be declared for the web.
+    #[test]
+    fn the_status_keys_the_log_reads_are_in_the_web_status_type() {
+        let in_ts = ts_keys("Status");
+        let read = status_keys_read_by_diag();
+        assert!(
+            read.len() > 12 && read.iter().any(|k| k == "temperature_c"),
+            "the key scan found too little: {read:?}"
+        );
+        for key in &read {
+            assert!(
+                in_ts.iter().any(|k| k == key),
+                "status key `{key}` (read in diag.rs) is missing from `type Status` in web/src/types.ts"
+            );
+        }
     }
 }

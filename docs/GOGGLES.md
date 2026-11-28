@@ -54,7 +54,7 @@ means the accessory handshake never started. AOA strings plus `Goggles 2:
 arming` but no video means the goggles do not accept the replayed start
 sequence; the `DUML` lines then show which messages they answer at all.
 
-**Choosing the goggles type in the web interface (Settings, first panel):**
+**Choosing the goggles type in the web interface (Settings tab, Goggles panel):**
 Automatic, Goggles 3, Goggles 2 or FPV Goggles V1/V2. A fixed choice never tries
 the other protocol (it ignores the remembered goggles) and restarts the receiver
 when changed. This is the easy way to force a protocol.
@@ -79,12 +79,11 @@ only claims it "sort of just works" once piped into ffmpeg. **This path has
 not run against real V1/V2 hardware and may not produce a usable picture.**
 
 Plug the goggles into one of the Pi's regular USB-A ports (not the USB-C
-gadget port used for Goggles 2/3) with a data-capable cable, then set in
-`/etc/default/dji-hdmi` and restart `dji-hdmi`:
-
-```
-UNGOGGLED_GOGGLES=v1v2
-```
+gadget port used for Goggles 2/3) with a data-capable cable, then choose
+**FPV Goggles V1/V2** in the Goggles panel of the Settings tab. The receiver
+restarts by itself. (The same can be set from the system side with
+`UNGOGGLED_GOGGLES=v1v2` in `/etc/default/dji-hdmi`; it applies while the
+panel says Automatic.)
 
 If the goggles stop sending without any USB error (the air unit unlinked, for
 example), the start packet is sent again after 10 seconds of silence and the

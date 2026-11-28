@@ -265,16 +265,27 @@ pub fn drive(
             Goggles::G2 => d.run_g2(deadline)?,
         }
         eprintln!(
-            "No video with the {} protocol after {}s; trying {}",
-            current.label(),
-            probe.as_secs(),
-            current.other().label()
+            "{}",
+            no_video_line(current.label(), probe.as_secs(), current.other().label())
         );
         if current == Goggles::G3 {
             g3_probe = (g3_probe * 2).min(t.g3_probe_max);
         }
         current = current.other();
     }
+}
+
+/// The log line that says which protocol is in use. `diagnosis.rs` reads the
+/// time to the first picture from it, so both sides use this function.
+pub fn protocol_line(label: &str, state: &str, first_video_secs: Option<f64>) -> String {
+    let after = first_video_secs.map_or_else(String::new, |s| {
+        format!(", first video {s:.1}s after the session started")
+    });
+    format!("Goggles protocol: {label} ({state}{after})")
+}
+/// The log line for giving up on a protocol (also read by `diagnosis.rs`).
+pub fn no_video_line(label: &str, seconds: u64, other: &str) -> String {
+    format!("No video with the {label} protocol after {seconds}s; trying {other}")
 }
 
 impl Driver<'_> {
@@ -288,15 +299,8 @@ impl Driver<'_> {
         } else {
             "probing"
         };
-        let after = if self.locked {
-            format!(
-                ", first video {:.1}s after the session started",
-                self.started.elapsed().as_secs_f64()
-            )
-        } else {
-            String::new()
-        };
-        eprintln!("Goggles protocol: {} ({state}{after})", g.label());
+        let first_video = self.locked.then(|| self.started.elapsed().as_secs_f64());
+        eprintln!("{}", protocol_line(g.label(), state, first_video));
         (self.report)(json!({"goggles_protocol":g.id(),"goggles_protocol_state":state}));
     }
 
@@ -555,8 +559,7 @@ mod tests {
         log.lock_ok().iter().filter(|e| e.1 == port).count()
     }
     fn arming_bursts(log: &Log) -> usize {
-        log.lock()
-            .unwrap()
+        log.lock_ok()
             .iter()
             .filter(|e| e.1 == 0x7530 && (e.2, e.3) == (0, 0xdd))
             .count()
@@ -632,16 +635,9 @@ mod tests {
         assert_eq!(final_state(&events), ("goggles2".into(), "video".into()));
         assert_eq!(learned(&mem, G2_AOA), ["goggles2"]);
         // Once locked, no further Goggles 3 registrations are sent.
-        let first_g2 = log
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|e| e.1 == 0x7530)
-            .unwrap()
-            .0;
+        let first_g2 = log.lock_ok().iter().find(|e| e.1 == 0x7530).unwrap().0;
         let late_g3 = log
-            .lock()
-            .unwrap()
+            .lock_ok()
             .iter()
             .filter(|e| e.1 == 0x5749 && e.0 > first_g2)
             .count();

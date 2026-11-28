@@ -134,6 +134,18 @@ pub fn build(settings: &Value, status: &Value) -> Result<Vec<u8>> {
         )
         .as_bytes(),
     )?;
+    // The counted summary of the log (pictures, USB and HDMI drop-outs, power),
+    // the same one the goggles test shows: a quick read for whoever gets the file.
+    add(
+        &mut archive,
+        "log-summary.json",
+        serde_json::to_string_pretty(&crate::diagnosis::from_journal())?.as_bytes(),
+    )?;
+    add(
+        &mut archive,
+        "health.json",
+        serde_json::to_string_pretty(&crate::health::collect(status))?.as_bytes(),
+    )?;
     let system_info = format!(
         "uname -a:\n{}\n\ndate / uptime:\n{}{}\n\ndf -h:\n{}\n\nfree -h:\n{}\n\n\
          vcgencmd measure_temp:\n{}\n\nvcgencmd get_throttled:\n{}\n",
@@ -174,6 +186,8 @@ mod tests {
             "journal-boots.txt",
             "journal-update-recovery.log",
             "goggles.txt",
+            "log-summary.json",
+            "health.json",
             "system-info.txt",
         ] {
             assert!(names.contains(&expected.to_owned()), "missing {expected}");

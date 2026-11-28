@@ -3,71 +3,156 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>ungoggled – spectator stream</title>
+<title>ungoggled – watch live</title>
 <style>
   html, body { margin: 0; padding: 0; background: #11151b; color: #e8eef5; font-family: system-ui, sans-serif; height: 100%; }
+  #stage { position: relative; }
   #video { display: block; width: 100%; max-height: 100vh; background: #000; }
-  #message { padding: 16px; text-align: center; }
-  #message.hidden { display: none; }
+  #video[hidden] { display: none; }
+  #badge { position: absolute; top: 10px; left: 10px; padding: 3px 10px; border-radius: 999px; background: rgba(0, 0, 0, .6); color: #ff5d5d; font-size: 14px; font-weight: 600; letter-spacing: .04em; }
+  #badge[hidden] { display: none; }
+  #message { padding: 28px 16px; text-align: center; }
+  #message[hidden] { display: none; }
+  #message p { margin: 0 0 14px; font-size: 18px; }
+  #message .hint { font-size: 14px; color: #9aa7b6; }
+  .actions { padding: 10px 16px 24px; text-align: center; }
+  .actions[hidden] { display: none; }
   button { font-size: 16px; padding: 10px 20px; border-radius: 8px; border: 1px solid #44505f; background: #1b222c; color: #e8eef5; }
+  button[hidden] { display: none; }
+  @media (orientation: landscape) { #rotate { display: none; } }
 </style>
 </head>
 <body>
-<video id="video" controls autoplay muted playsinline></video>
+<div id="stage">
+  <video id="video" controls autoplay muted playsinline hidden></video>
+  <div id="badge" hidden>&#9679; LIVE</div>
+</div>
 <div id="message">
-  <p>Connecting…</p>
-  <p><button id="retry">Tap to play</button></p>
+  <p id="text">Looking for the stream…</p>
+  <p class="hint" id="hint"></p>
+  <p><button id="play" hidden>Tap to play</button></p>
+</div>
+<div class="actions" id="actions" hidden>
+  <button id="full">Fullscreen</button>
+  <p class="hint" id="rotate" style="font-size:14px;color:#9aa7b6;margin:12px 0 0">Turn your phone sideways for a bigger picture.</p>
 </div>
 <script src="/mpegts.js"></script>
 <script>
+// What this page knows comes from /api/watch-status ("off", "waiting" or
+// "live"); it only plays while the stream is live and says in plain words why
+// there is nothing to see otherwise.
 const video = document.getElementById('video');
+const badge = document.getElementById('badge');
 const message = document.getElementById('message');
-const retry = document.getElementById('retry');
+const text = document.getElementById('text');
+const hint = document.getElementById('hint');
+const play = document.getElementById('play');
+const actions = document.getElementById('actions');
+const full = document.getElementById('full');
 let player = null;
 let retryTimer = null;
+let state = null;
 
-function setMessage(text) {
-  message.classList.remove('hidden');
-  message.querySelector('p').textContent = text;
+function say(line, extra) {
+  message.hidden = false;
+  text.textContent = line;
+  hint.textContent = extra || '';
 }
-function hideMessage() {
-  message.classList.add('hidden');
+function stop() {
+  clearTimeout(retryTimer);
+  if (player) {
+    try { player.destroy(); } catch (e) { /* already gone */ }
+    player = null;
+  }
+  video.hidden = true;
+  badge.hidden = true;
+  actions.hidden = true;
+  play.hidden = true;
 }
-
 function start() {
+  clearTimeout(retryTimer);
   if (typeof mpegts === 'undefined') {
-    setMessage('Player could not be loaded.');
+    say('The player could not be loaded.', 'Reload the page. If that does not help, ask the pilot.');
     return;
   }
   if (!mpegts.getFeatureList().mseLivePlayback) {
-    setMessage('This browser cannot play a live stream here. Try Chrome or Safari.');
+    say('This browser cannot play a live stream here.', 'Try Chrome (Android) or Safari (iPhone).');
     return;
   }
   if (player) {
-    player.destroy();
+    try { player.destroy(); } catch (e) { /* already gone */ }
     player = null;
   }
-  player = mpegts.createPlayer(
+  say('Connecting…');
+  video.hidden = false;
+  actions.hidden = false;
+  const mine = mpegts.createPlayer(
     { type: 'mpegts', isLive: true, url: new URL('/api/stream.ts', location.href).href },
     { liveBufferLatencyChasing: true, enableWorker: true },
   );
-  player.on(mpegts.Events.ERROR, () => {
-    setMessage('Stream unavailable. It may be turned off, or the receiver is restarting.');
+  player = mine;
+  // A callback of a player that was replaced or stopped must not touch the page.
+  const lost = () => {
+    if (player !== mine) return;
+    badge.hidden = true;
+    say('The picture stopped. Reconnecting…');
     clearTimeout(retryTimer);
-    retryTimer = setTimeout(start, 4000);
+    // The next status poll decides whether to try again at all.
+    retryTimer = setTimeout(() => { if (state === 'live') start(); }, 3000);
+  };
+  mine.on(mpegts.Events.ERROR, lost);
+  // The stream ending cleanly (the relay restarted) is not an error to the player.
+  mine.on(mpegts.Events.LOADING_COMPLETE, lost);
+  mine.on(mpegts.Events.MEDIA_INFO, () => {
+    if (player !== mine) return;
+    message.hidden = true;
+    badge.hidden = false;
   });
-  player.on(mpegts.Events.MEDIA_INFO, hideMessage);
-  player.attachMediaElement(video);
-  player.load();
-  player.play().catch(() => setMessage('Tap below to start playback.'));
+  mine.attachMediaElement(video);
+  mine.load();
+  mine.play().then(() => { if (player === mine) play.hidden = true; }).catch(() => {
+    if (player !== mine) return;
+    say('Tap below to start the picture.');
+    play.hidden = false;
+  });
 }
-retry.addEventListener('click', () => {
-  setMessage('Connecting…');
-  clearTimeout(retryTimer);
-  video.play().catch(() => {});
-  start();
+function apply(next) {
+  if (next === state) return;
+  state = next;
+  stop();
+  if (next === 'live') start();
+  else if (next === 'off') say('The stream is switched off.', 'Ask the pilot to switch on the spectator stream.');
+  else if (next === 'waiting') say('Waiting for the pilot’s picture…', 'It starts by itself as soon as the goggles are sending.');
+  else say('Cannot reach the Pi.', 'Check that your phone is still on the Pi’s Wi-Fi.');
+}
+let failures = 0;
+async function poll() {
+  const timer = new AbortController();
+  const cutoff = setTimeout(() => timer.abort(), 4000);
+  try {
+    const response = await fetch('/api/watch-status', { cache: 'no-store', signal: timer.signal });
+    if (!response.ok) throw new Error(String(response.status));
+    const body = await response.json();
+    failures = 0;
+    apply(['off', 'waiting', 'live'].includes(body.stream) ? body.stream : 'waiting');
+  } catch (e) {
+    // One missed answer (a Wi-Fi hiccup) must not tear down a running picture.
+    failures += 1;
+    if (failures >= 2) apply('unreachable');
+  } finally {
+    clearTimeout(cutoff);
+  }
+  setTimeout(poll, 3000);
+}
+play.addEventListener('click', () => {
+  video.play().then(() => { play.hidden = true; }).catch(() => {});
 });
-start();
+full.addEventListener('click', () => {
+  const request = video.requestFullscreen || video.webkitRequestFullscreen;
+  if (request) request.call(video);
+  else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+});
+poll();
 </script>
 </body>
 </html>

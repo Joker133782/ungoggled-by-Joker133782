@@ -117,7 +117,7 @@ pub fn information(paths: &Paths) -> Value {
     match paths.state() {
         Ok(state) => json!({"available":supported(), "current_version":env!("CARGO_PKG_VERSION"),
             "current_build":running_build(), "architecture":package::architecture(), "max_upload_bytes":package::MAX_UPLOAD,
-            "repository":"https://github.com/TimoLehnertz/ungoggled", "state":state}),
+            "repository":"https://github.com/Joker133782/ungoggled-by-Joker133782", "state":state}),
         Err(e) => {
             json!({"available":false,"current_version":env!("CARGO_PKG_VERSION"), "error":format!("Cannot read update status: {e}")})
         }

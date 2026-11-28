@@ -134,24 +134,29 @@ impl Watcher {
     }
 }
 
-/// Decoded `vcgencmd get_throttled` bits that are true *now* (low nibble) and
-/// that happened since boot (bits 16-19).
-pub fn throttle_text(bits: u32) -> String {
-    const NAMES: [&str; 4] = [
-        "under-voltage",
-        "ARM frequency capped",
-        "throttled",
-        "soft temperature limit",
-    ];
-    let part = |shift: u32| -> Vec<&str> {
-        NAMES
+const THROTTLE_NAMES: [&str; 4] = [
+    "under-voltage",
+    "ARM frequency capped",
+    "throttled",
+    "soft temperature limit",
+];
+/// The flags of `vcgencmd get_throttled` that are true *now* (low nibble) and
+/// those that happened since boot (bits 16-19), as words.
+pub fn throttle_flags(bits: u32) -> (Vec<&'static str>, Vec<&'static str>) {
+    let part = |shift: u32| -> Vec<&'static str> {
+        THROTTLE_NAMES
             .iter()
             .enumerate()
             .filter(|(i, _)| bits >> (shift + *i as u32) & 1 == 1)
             .map(|(_, n)| *n)
             .collect()
     };
-    let (now, since) = (part(0), part(16));
+    (part(0), part(16))
+}
+/// Decoded `vcgencmd get_throttled` bits that are true *now* (low nibble) and
+/// that happened since boot (bits 16-19).
+pub fn throttle_text(bits: u32) -> String {
+    let (now, since) = throttle_flags(bits);
     let join = |v: Vec<&str>| {
         if v.is_empty() {
             "none".to_owned()
@@ -237,7 +242,7 @@ impl Heartbeat {
         }
         lines
     }
-    fn summary(s: &Value, throttled: Option<u32>) -> String {
+    pub(crate) fn summary(s: &Value, throttled: Option<u32>) -> String {
         let num = |key: &str| {
             s[key]
                 .as_f64()
@@ -395,6 +400,23 @@ mod tests {
             w.changes(&Map::new(), &ready, t + Duration::from_secs(5))
                 .len(),
             1
+        );
+    }
+
+    #[test]
+    fn the_power_flags_are_split_into_now_and_since_boot() {
+        assert_eq!(throttle_flags(0), (vec![], vec![]));
+        assert_eq!(
+            throttle_flags(0x50005),
+            (
+                vec!["under-voltage", "throttled"],
+                vec!["under-voltage", "throttled"]
+            )
+        );
+        assert_eq!(throttle_flags(0x10000), (vec![], vec!["under-voltage"]));
+        assert_eq!(
+            throttle_flags(0x8),
+            (vec!["soft temperature limit"], vec![])
         );
     }
 

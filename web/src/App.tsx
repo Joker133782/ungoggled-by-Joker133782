@@ -8,18 +8,28 @@ import {
 import type { Status, Settings, ImageLibrary, HdmiConnector } from "./types";
 import { api, headers, usePolling } from "./api";
 import { is4k60, modeLabel, number, scan, size, skewLabel } from "./format";
-import { useRoute } from "./route";
+import { jumpBehavior, useRoute } from "./route";
 import { Preview } from "./components/Preview";
+import {
+  Walkthrough,
+  WalkthroughLinks,
+  type Press,
+} from "./components/Walkthrough";
 import { Versions } from "./components/Versions";
 import { Graphs } from "./components/Graphs";
-import { GraphSettings } from "./components/GraphSettings";
 import { IdleScreen } from "./components/IdleScreen";
-import { TerminalPanel, TerminalSettings } from "./components/TerminalPanel";
+import { SettingsBackup } from "./components/SettingsBackup";
+import { TerminalPanel } from "./components/TerminalPanel";
 import { SoftwareUpdate } from "./components/SoftwareUpdate";
 import { useNextcloudRelease } from "./nextcloud";
 import { WifiPanel } from "./components/WifiPanel";
 import { HardwarePanel } from "./components/HardwarePanel";
 import { GogglesPanel } from "./components/GogglesPanel";
+import { PowerNotice, powerHistoryNote } from "./components/PowerNotice";
+import { GogglesTest } from "./components/GogglesTest";
+import { FirstStartCard } from "./components/FirstStartCard";
+import { Health } from "./components/Health";
+import { ModeConfirm } from "./components/ModeConfirm";
 import { UsbVideos } from "./components/UsbVideos";
 import {
   RecordingControls,
@@ -29,9 +39,12 @@ import {
 import { StreamPanel } from "./components/StreamPanel";
 import { PasswordPanel } from "./components/PasswordPanel";
 import { ConfirmDialog } from "./components/ConfirmDialog";
-import { PanelHead } from "./components/PanelHead";
+import { PanelHead, SysGroup } from "./components/PanelHead";
 import { Background } from "./components/Background";
 import { TabBar } from "./components/TabBar";
+import { TouchPanel } from "./components/TouchPanel";
+import { PanelChrome } from "./components/PanelChrome";
+import { onPanel } from "./panel-mode";
 import {
   IconPreview,
   IconHdmi,
@@ -40,13 +53,15 @@ import {
   IconThermometer,
   IconReboot,
   IconPower,
-  IconSyncTime,
   IconPlay,
   IconStop,
   IconReconnect,
   IconUpdate,
   IconCheck,
   IconDownload,
+  IconLog,
+  IconSettings,
+  IconCompass,
 } from "./components/icons";
 const phases: Record<string, string> = {
   streaming: "Receiving video",
@@ -107,6 +122,12 @@ export default function App() {
     tab === "settings",
   );
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [testOpen, setTestOpen] = useState(false);
+  // A just-applied 4K60 mode waiting for "keep it?" (the mode it replaced).
+  const [modeRevert, setModeRevert] = useState<{
+    from: string;
+    to: string;
+  } | null>(null);
   const [library, setLibrary] = useState<ImageLibrary | null>(null);
   const reloadLibrary = useCallback(async () => {
     setLibrary(await api<ImageLibrary>("images"));
@@ -116,6 +137,9 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [showRelease, setShowRelease] = useState(false);
+  // The System panel's links to the guided sheets; the sheet itself decides
+  // what to show.
+  const [walkPress, setWalkPress] = useState<Press>({ kind: "tour", n: 0 });
   const nextcloud = useNextcloudRelease(status?.version);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -137,7 +161,9 @@ export default function App() {
   // scroll position.
   useEffect(() => {
     if (sub)
-      document.getElementById(sub)?.scrollIntoView({ behavior: "smooth" });
+      document
+        .getElementById(sub)
+        ?.scrollIntoView({ behavior: jumpBehavior() });
     else window.scrollTo(0, 0);
   }, [tab, sub]);
   useEffect(() => {
@@ -194,6 +220,9 @@ export default function App() {
     }
   }
   useEffect(() => {
+    // The touch panel's browser runs on the Pi itself: its clock is the Pi's
+    // own, which must never count as "set from a phone".
+    if (onPanel) return;
     if (
       autoSynced.current ||
       status?.time_unix_ms == null ||
@@ -291,7 +320,8 @@ export default function App() {
     : {};
   return (
     <main>
-      <Background />
+      {/* The blurred art costs the panel's software rendering half its pictures. */}
+      {onPanel ? <PanelChrome /> : <Background />}
       <header className={scrolled ? "scrolled" : ""}>
         <div className="header-top">
           <div className="brand">
@@ -311,23 +341,26 @@ export default function App() {
               : !status
                 ? "Connecting"
                 : status.phase === "waiting_usb" && gogglesLinked
-                  ? "Goggles attached · handshake pending"
+                  ? "Goggles plugged in, not answering yet"
                   : (phases[status.phase] ?? status.phase)}
           </span>
           <span className="version">
             {status?.version && `v${status.version}`}
           </span>
-          <button
-            className="logout"
-            title="Log out"
-            onClick={() =>
-              void api("auth/logout", { method: "POST", headers }).then(() =>
-                window.location.reload(),
-              )
-            }
-          >
-            Log out
-          </button>
+          {/* The panel signs itself in; nobody could type a password there. */}
+          {!onPanel && (
+            <button
+              className="logout"
+              title="Log out"
+              onClick={() =>
+                void api("auth/logout", { method: "POST", headers }).then(() =>
+                  window.location.reload(),
+                )
+              }
+            >
+              Log out
+            </button>
+          )}
         </div>
         <TabBar current={tab} placement="top" badges={badges} />
       </header>
@@ -377,7 +410,7 @@ export default function App() {
             if (window.location.hash === updateTarget)
               document
                 .getElementById("software-update")
-                ?.scrollIntoView({ behavior: "smooth" });
+                ?.scrollIntoView({ behavior: jumpBehavior() });
             else window.location.hash = updateTarget;
           }}
         >
@@ -388,20 +421,37 @@ export default function App() {
 
       {tab === "live" && (
         <div className="page">
-          <section className="metrics two" aria-label="Video status">
+          <PowerNotice status={status} />
+          <FirstStartCard />
+          <p className="test-link" id="goggles-test-link">
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => setTestOpen(true)}
+            >
+              Test my goggles
+            </button>
+            {!live &&
+              " · no picture? This checks cable, goggles, drone and screen one by one."}
+          </p>
+          <section
+            className="metrics two"
+            id="status"
+            aria-label="Video status"
+          >
             <Metric
               icon={<IconGoggles />}
               status={!known ? "unknown" : gogglesLinked ? "on" : "off"}
-              detail={
-                known
-                  ? gogglesLinked
-                    ? `USB ${status.usb_state ?? "attached"} · ${
-                        handshakeDone
-                          ? (phases[status.phase] ?? status.phase)
-                          : "accessory handshake not started"
-                      }${protocolLabel(status) ? ` · ${protocolLabel(status)}` : ""}`
-                    : "Nothing powering the accessory port"
-                  : "Receiver unreachable"
+              note={
+                !known
+                  ? "Receiver unreachable"
+                  : !gogglesLinked
+                    ? "No goggles on the USB-C port"
+                    : !handshakeDone
+                      ? "Goggles plugged in, not answering yet"
+                      : live
+                        ? protocolLabel(status)
+                        : "Goggles connected. Waiting for the drone's picture"
               }
               title="Goggles input"
               primary={size(status?.input_width, status?.input_height)}
@@ -419,12 +469,12 @@ export default function App() {
             <Metric
               icon={<IconHdmi />}
               status={!known ? "unknown" : status.hdmi_connected ? "on" : "off"}
-              detail={
-                known
-                  ? status.hdmi_connected
-                    ? `Display attached · ${size(status.hdmi_width, status.hdmi_height)} at ${number(status.hdmi_hz, 0)} Hz${scan(status.hdmi_interlaced)}`
+              note={
+                !known
+                  ? "Receiver unreachable"
+                  : status.hdmi_connected
+                    ? undefined
                     : (status.display_error ?? "No display detected")
-                  : "Receiver unreachable"
               }
               title="HDMI output"
               primary={size(status?.hdmi_width, status?.hdmi_height)}
@@ -450,6 +500,9 @@ export default function App() {
             </PanelHead>
             <Preview
               enabled={!!settings?.preview_enabled && !!live}
+              // On the panel the screen next to it shows the flight anyway:
+              // one picture a second keeps the browser out of the decoder's way.
+              interval={onPanel ? 1000 : 200}
               // A video idle screen shows its poster frame here.
               fallback={
                 selected?.kind === "video" ? selected.thumbnail : selected?.url
@@ -494,6 +547,8 @@ export default function App() {
             settings={settings}
           />
           <StreamPanel
+            viewers={status?.stream_viewers}
+            httpPort={status?.http_port}
             disabled={updateBusy}
             settings={settings}
             onSave={save}
@@ -528,23 +583,29 @@ export default function App() {
             detected={protocolLabel(status)}
             disabled={busy || updateBusy}
             onSave={save}
+            onTest={() => setTestOpen(true)}
           />
           <div className="row">
-            <section className="panel settings">
+            <section className="panel settings" id="hdmi">
               <PanelHead icon={<IconHdmi />} title="HDMI" wiki="hdmi" />
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (settings)
-                    void run(() =>
-                      save({
+                  if (settings) {
+                    const previous = settings.hdmi_mode;
+                    void run(async () => {
+                      await save({
                         hdmi_mode: mode,
                         hdmi_connector:
                           connectorChoice === "auto"
                             ? null
                             : Number(connectorChoice),
-                      }),
-                    );
+                      });
+                      // 4K60 can blank a screen or cable that cannot do it.
+                      if (is4k60(mode) && mode !== previous)
+                        setModeRevert({ from: previous, to: mode });
+                    });
+                  }
                 }}
               >
                 <label htmlFor="hdmi-mode">Output mode</label>
@@ -635,10 +696,8 @@ export default function App() {
                     Stretch the live picture to fill the screen
                   </label>
                   <span className="help">
-                    Off shows the picture as it arrives: a 4:3 picture gets
-                    black bars at the sides. On stretches it to 16:9. Restarts
-                    the live picture once. The Pi&apos;s display chip refuses
-                    some picture sizes; those stay unstretched.
+                    Fills a 16:9 screen with a 4:3 picture. Some sizes cannot be
+                    stretched.
                   </span>
                 </li>
                 <li>
@@ -654,16 +713,9 @@ export default function App() {
                     />
                     Stretch USB videos to fill the screen
                   </label>
-                  <span className="help">
-                    The same for videos played from a USB drive, also while one
-                    is playing.
-                  </span>
+                  <span className="help">The same for USB videos.</span>
                 </li>
               </ul>
-              <p className="help">
-                Refresh rate is the HDMI signal timing. Rendered fps is the rate
-                of camera frames reaching the display.
-              </p>
               {known && !status?.hdmi_connected && status?.display_error && (
                 <p role="alert" className="error">
                   {status.display_error}
@@ -695,14 +747,7 @@ export default function App() {
             onSave={save}
             disabled={busy || updateBusy}
           />
-          <div className="row">
-            <GraphSettings />
-            <TerminalSettings
-              disabled={updateBusy}
-              settings={settings}
-              onSave={save}
-            />
-          </div>
+          <TouchPanel settings={settings} onSave={save} disabled={updateBusy} />
           <PasswordPanel disabled={updateBusy} />
         </div>
       )}
@@ -720,6 +765,7 @@ export default function App() {
               icon={<IconThermometer />}
               status="neutral"
               title="Pi temperature"
+              note={powerHistoryNote(status)}
               primary={`${number(status?.temperature_c)} °C`}
               secondary={
                 status
@@ -736,74 +782,108 @@ export default function App() {
             setShowRelease={setShowRelease}
             onBusy={setUpdateBusy}
             visible={tab === "system"}
+            status={status}
           />
           {tab === "system" && <Versions disabled={updateBusy} />}
         </div>
         {tab === "system" && (
           <>
-            <section className="panel system">
+            <Health />
+            <section className="panel system" id="system-panel">
               <PanelHead icon={<IconClock />} title="System" wiki="system" />
               <p className="clock">
                 {status?.time
                   ? `${status.time}${status.timezone ? ` · ${status.timezone}` : ""}`
                   : "Pi time unavailable"}
               </p>
-              <div className="actions">
-                <button
-                  disabled={
-                    timeBusy ||
-                    updateBusy ||
-                    !status?.time_unix_ms ||
-                    !!connectionError
-                  }
-                  onClick={() => void syncTime(false)}
+              <p className="status-line">
+                {status?.time_synced
+                  ? "Clock set from a phone or the network."
+                  : "Clock not set yet."}{" "}
+                {!onPanel && (
+                  <button
+                    type="button"
+                    className="link-button"
+                    disabled={
+                      timeBusy ||
+                      updateBusy ||
+                      !status?.time_unix_ms ||
+                      !!connectionError
+                    }
+                    onClick={() => void syncTime(false)}
+                  >
+                    {timeBusy ? "Setting time…" : "Set it from this phone"}
+                  </button>
+                )}
+              </p>
+              <div className="sys-groups">
+                <SysGroup
+                  id="sys-power"
+                  icon={<IconPower />}
+                  title="Power"
+                  wiki="power-actions"
                 >
-                  <IconSyncTime />
-                  {timeBusy ? "Setting time…" : "Sync Time"}
-                </button>
-                <button
-                  disabled={updateBusy || !status || !!connectionError}
-                  onClick={() => setPowerAction("reboot")}
+                  <div className="actions">
+                    <button
+                      disabled={updateBusy || !status || !!connectionError}
+                      onClick={() => setPowerAction("reboot")}
+                    >
+                      <IconReboot />
+                      Reboot Pi
+                    </button>
+                    <button
+                      disabled={updateBusy || !status || !!connectionError}
+                      onClick={() => setPowerAction("shutdown")}
+                    >
+                      <IconPower />
+                      Shut down Pi
+                    </button>
+                  </div>
+                </SysGroup>
+                <SysGroup
+                  id="sys-diagnostics"
+                  icon={<IconLog />}
+                  title="Log & diagnostics"
+                  wiki="log"
                 >
-                  <IconReboot />
-                  Reboot Pi
-                </button>
-                <button
-                  disabled={updateBusy || !status || !!connectionError}
-                  onClick={() => setPowerAction("shutdown")}
+                  <div className="actions">
+                    <a className="button" href="/api/support-bundle">
+                      <IconDownload /> Download diagnostics
+                    </a>
+                  </div>
+                </SysGroup>
+                <SysGroup
+                  id="sys-settings"
+                  icon={<IconSettings />}
+                  title="Settings file"
+                  wiki="settings-backup"
                 >
-                  <IconPower />
-                  Shut down Pi
-                </button>
-              </div>
-              <div className="actions">
-                <button
-                  disabled={busy || updateBusy || !status || !!connectionError}
-                  onClick={() =>
-                    void run(async () => {
-                      await api(status?.enabled ? "stop" : "start", {
-                        method: "POST",
-                        headers,
-                      });
-                    })
-                  }
+                  <SettingsBackup
+                    disabled={updateBusy || !!connectionError}
+                    onImported={(s) => {
+                      setSettings(s);
+                      setMode(s.hdmi_mode);
+                      setConnectorChoice(
+                        s.hdmi_connector == null
+                          ? "auto"
+                          : String(s.hdmi_connector),
+                      );
+                    }}
+                  />
+                </SysGroup>
+                <SysGroup
+                  id="sys-tour"
+                  icon={<IconCompass />}
+                  title="Guided tour"
+                  wiki="start-walkthrough"
                 >
-                  {status?.enabled ? (
-                    <>
-                      <IconStop /> Stop receiver
-                    </>
-                  ) : (
-                    <>
-                      <IconPlay /> Start receiver
-                    </>
-                  )}
-                </button>
-                <a className="button" href="/api/support-bundle">
-                  <IconDownload /> Download diagnostics
-                </a>
-                <a href="/wiki.html#log" target="_blank" rel="noreferrer">
-                  Help: log &amp; diagnostics
-                </a>
+                  <WalkthroughLinks
+                    disabled={updateBusy}
+                    onPress={(kind) =>
+                      setWalkPress((p) => ({ kind, n: p.n + 1 }))
+                    }
+                  />
+                </SysGroup>
               </div>
             </section>
             <Graphs />
@@ -833,14 +913,69 @@ export default function App() {
                 <dt>Extra buttons</dt>
                 <dd>{status?.buttons_error ?? "—"}</dd>
               </dl>
-              <a href="/api/diagnostics" target="_blank" rel="noreferrer">
-                Hardware report
-              </a>
+              <div className="actions">
+                <button
+                  disabled={busy || updateBusy || !status || !!connectionError}
+                  onClick={() =>
+                    void run(async () => {
+                      await api(status?.enabled ? "stop" : "start", {
+                        method: "POST",
+                        headers,
+                      });
+                    })
+                  }
+                >
+                  {status?.enabled ? (
+                    <>
+                      <IconStop /> Stop receiver
+                    </>
+                  ) : (
+                    <>
+                      <IconPlay /> Start receiver
+                    </>
+                  )}
+                </button>
+              </div>
             </details>
-            <TerminalPanel disabled={updateBusy} />
+            <TerminalPanel
+              disabled={updateBusy}
+              settings={settings}
+              onSave={save}
+            />
           </>
         )}
       </div>
+      <ModeConfirm
+        open={modeRevert !== null}
+        mode={modeRevert ? modeLabel(modeRevert.to) : ""}
+        previous={
+          modeRevert
+            ? modeRevert.from === "auto"
+              ? "Automatic"
+              : modeLabel(modeRevert.from)
+            : ""
+        }
+        onKeep={() => {
+          setModeRevert(null);
+          // Tells the Pi not to go back by itself.
+          void api("settings/confirm-mode", { method: "POST", headers }).catch(
+            () => {
+              /* The Pi's backstop may revert; the settings poll shows it. */
+            },
+          );
+        }}
+        onRevert={() => {
+          const back = modeRevert?.from;
+          setModeRevert(null);
+          if (back !== undefined) void run(() => save({ hdmi_mode: back }));
+        }}
+      />
+      <GogglesTest
+        open={testOpen}
+        status={status}
+        connected={!connectionError}
+        onClose={() => setTestOpen(false)}
+      />
       <ConfirmDialog
         open={powerAction !== null}
         busy={powerBusy}
@@ -872,6 +1007,8 @@ export default function App() {
           })
         }
       />
+      {/* The tours are for phones; on the panel they open only when asked for. */}
+      <Walkthrough locked={updateBusy} press={walkPress} automatic={!onPanel} />
       <TabBar current={tab} placement="bottom" badges={badges} />
     </main>
   );
@@ -880,7 +1017,7 @@ type MetricStatus = "on" | "off" | "neutral" | "unknown";
 function Metric({
   icon,
   status,
-  detail,
+  note,
   title,
   primary,
   secondary,
@@ -888,7 +1025,8 @@ function Metric({
 }: {
   icon: ReactNode;
   status: MetricStatus;
-  detail?: string;
+  /** One plain-language line under the numbers (visible on a phone, unlike a tooltip). */
+  note?: string;
   title: string;
   primary: string;
   secondary: string;
@@ -897,13 +1035,12 @@ function Metric({
   return (
     <div className="panel metric">
       <div className="metric-head">
-        <span className={`metric-icon ${status}`} title={detail}>
-          {icon}
-        </span>
+        <span className={`metric-icon ${status}`}>{icon}</span>
         <h2>{title}</h2>
       </div>
       <strong>{primary}</strong>
       <span>{secondary}</span>
+      {note && <small className="metric-note">{note}</small>}
       {sub && (
         <div className="metric-sub" title={sub.detail}>
           <i className={sub.status} />

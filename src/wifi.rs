@@ -1,4 +1,4 @@
-use crate::sync::LockExt;
+use crate::{sync::LockExt, system_password::FACTORY_PASSWORD};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,17 +19,31 @@ use std::{
 #[serde(deny_unknown_fields)]
 pub struct Change {
     pub ssid: String,
+    /// Empty: keep the password the access point has now (a rename only).
+    #[serde(default)]
     pub password: String,
 }
 pub fn validate(c: &Change) -> Result<()> {
     if c.ssid.is_empty() || c.ssid.len() > 32 || c.ssid.chars().any(char::is_control) {
         bail!("SSID must contain 1–32 UTF-8 bytes, without control characters");
     }
-    if !(8..=63).contains(&c.password.len()) || !c.password.bytes().all(|b| (32..=126).contains(&b))
+    if !c.password.is_empty()
+        && (!(8..=63).contains(&c.password.len())
+            || !c.password.bytes().all(|b| (32..=126).contains(&b)))
     {
         bail!("Password must contain 8–63 printable ASCII characters");
     }
     Ok(())
+}
+/// The password to write: the new one, or (empty) the one the config has now.
+fn password_to_write(original: &str, nm: bool, new: &str) -> Result<String> {
+    if !new.is_empty() {
+        return Ok(new.to_owned());
+    }
+    match parse_password(original, nm) {
+        Some(current) if !current.is_empty() => Ok(current),
+        _ => bail!("The access point has no password to keep: enter a new one"),
+    }
 }
 fn path() -> Option<(PathBuf, bool)> {
     let nm = PathBuf::from("/etc/NetworkManager/system-connections/dji-hdmi.nmconnection");
@@ -103,7 +117,32 @@ pub fn status() -> Value {
     };
     let s = fs::read_to_string(p).unwrap_or_default();
     let ssid = parse_ssid(&s, nm);
-    json!({"available":true,"ssid":ssid,"backend":if nm {"NetworkManager"}else{"hostapd"}})
+    json!({
+        "available": true,
+        "ssid": ssid,
+        "backend": if nm {"NetworkManager"} else {"hostapd"},
+        // The published factory password: the console reminds the owner to
+        // change it (it says nothing about any other password).
+        "default_password": parse_password(&s, nm).as_deref() == Some(FACTORY_PASSWORD),
+    })
+}
+/// The Pi's address on its own Wi-Fi, from the access point's NetworkManager
+/// profile (`address1=192.168.50.1/24`); `None` for a hostapd setup or when the
+/// line is missing (the caller has the published default).
+pub fn ap_address() -> Option<String> {
+    let (path, nm) = path()?;
+    parse_address(&fs::read_to_string(path).ok()?, nm)
+}
+fn parse_address(s: &str, nm: bool) -> Option<String> {
+    if !nm {
+        return None;
+    }
+    let value = field(s, "address1=")?;
+    let address = value.split([',', '/']).next()?.trim();
+    address
+        .parse::<std::net::Ipv4Addr>()
+        .ok()
+        .map(|a| a.to_string())
 }
 /// What a spectator's phone needs to join the Pi's own Wi-Fi, for the share
 /// sheet's Wi-Fi QR code — the access point's current SSID and password,
@@ -131,18 +170,46 @@ fn share_from(s: &str, nm: bool) -> Value {
         "password": password,
     })
 }
+/// The Wi-Fi name every image starts with.
+pub const FACTORY_SSID: &str = "ungoggled";
+/// The access point back to its factory name and password (a forgotten
+/// password, `access_reset`). Restarts it, like any change.
+pub fn reset_to_factory() -> Result<()> {
+    // A saved client profile (a joined home network) is kept, but must not
+    // take the radio back at the next boot: the reset is about getting in
+    // through the Pi's own Wi-Fi.
+    set_client_autoconnect(true);
+    apply(Change {
+        ssid: FACTORY_SSID.into(),
+        password: FACTORY_PASSWORD.into(),
+    })
+}
 pub fn apply(c: Change) -> Result<()> {
     validate(&c)?;
     let (path, nm) = path().context("No managed access point configured")?;
     let original = fs::read_to_string(&path)?;
-    let next = if nm {
-        let ssid = c.ssid.bytes().map(|b| format!("{b};")).collect::<String>();
+    let password = password_to_write(&original, nm, &c.password)?;
+    let next = rewrite(&original, nm, &c.ssid, &password);
+    private_write(&path, next.as_bytes())?;
+    let result = restart(nm);
+    if result.is_err() {
+        private_write(&path, original.as_bytes())?;
+        let _ = restart(nm);
+    }
+    result
+}
+/// The config text with the new SSID and password in it.
+fn rewrite(original: &str, nm: bool, new_ssid: &str, password: &str) -> String {
+    if nm {
+        let ssid = new_ssid
+            .bytes()
+            .map(|b| format!("{b};"))
+            .collect::<String>();
         // Keyfile strings escape backslashes and leading/trailing spaces.
-        let password = c.password.replace('\\', "\\\\").replace(' ', "\\s");
-        replace_fields(&original, &[("ssid=", ssid), ("psk=", password)])
+        let password = password.replace('\\', "\\\\").replace(' ', "\\s");
+        replace_fields(original, &[("ssid=", ssid), ("psk=", password)])
     } else {
-        let ssid = c
-            .ssid
+        let ssid = new_ssid
             .bytes()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
@@ -156,15 +223,8 @@ pub fn apply(c: Change) -> Result<()> {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        format!("{s}\nssid2={ssid}\nwpa_passphrase={}\n", c.password)
-    };
-    private_write(&path, next.as_bytes())?;
-    let result = restart(nm);
-    if result.is_err() {
-        private_write(&path, original.as_bytes())?;
-        let _ = restart(nm);
+        format!("{s}\nssid2={ssid}\nwpa_passphrase={}\n", password)
     }
-    result
 }
 fn replace_fields(s: &str, fields: &[(&str, String)]) -> String {
     s.lines()
@@ -499,6 +559,22 @@ pub fn watch(shutdown: &AtomicBool, busy: &AtomicBool, error: &Mutex<Option<Stri
 mod tests {
     use super::*;
     #[test]
+    fn the_access_points_address_is_read_from_its_profile() {
+        let profile = "[ipv4]\naddress1=192.168.50.1/24,192.168.50.1\nmethod=manual\n";
+        assert_eq!(
+            parse_address(profile, true).as_deref(),
+            Some("192.168.50.1")
+        );
+        assert_eq!(
+            parse_address("address1=10.1.2.3/24\n", true).as_deref(),
+            Some("10.1.2.3")
+        );
+        // A hostapd setup, no line, or something that is not an address: the default.
+        assert_eq!(parse_address(profile, false), None);
+        assert_eq!(parse_address("method=auto\n", true), None);
+        assert_eq!(parse_address("address1=not-an-address/24\n", true), None);
+    }
+    #[test]
     fn validates_wifi_without_shell_interpretation() {
         assert!(
             validate(&Change {
@@ -529,6 +605,54 @@ mod tests {
             .is_err()
         );
         assert_eq!(decode_hex("4d792057694669"), Some("My WiFi".into()));
+    }
+    #[test]
+    fn renaming_keeps_the_password_unless_a_new_one_is_given() {
+        let keyfile =
+            "[wifi]\nmode=ap\nssid=ungoggled\n\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=my\\spass\n";
+        // No new password: the current one is read back and written again.
+        let kept = password_to_write(keyfile, true, "").unwrap();
+        assert_eq!(kept, "my pass");
+        let next = rewrite(keyfile, true, "Field", &kept);
+        assert_eq!(parse_ssid(&next, true).as_deref(), Some("Field"));
+        assert_eq!(parse_password(&next, true).as_deref(), Some("my pass"));
+        // A new password wins.
+        assert_eq!(
+            password_to_write(keyfile, true, "newsecret1").unwrap(),
+            "newsecret1"
+        );
+        // The same on a hostapd.conf.
+        let hostapd = "interface=wlan0\nssid=ungoggled\nwpa_passphrase=hostapdpass\nchannel=36\n";
+        let kept = password_to_write(hostapd, false, "").unwrap();
+        let next = rewrite(hostapd, false, "Field", &kept);
+        assert_eq!(parse_ssid(&next, false).as_deref(), Some("Field"));
+        assert_eq!(parse_password(&next, false).as_deref(), Some("hostapdpass"));
+        assert!(next.contains("channel=36"), "the rest of the file is kept");
+        // An open access point has nothing to keep.
+        let open = "[wifi]\nmode=ap\nssid=ungoggled\n";
+        assert!(password_to_write(open, true, "").is_err());
+        // Validation: empty means "keep", but a short new one is still refused.
+        assert!(
+            validate(&Change {
+                ssid: "Field".into(),
+                password: String::new()
+            })
+            .is_ok()
+        );
+        assert!(
+            validate(&Change {
+                ssid: "Field".into(),
+                password: "short".into()
+            })
+            .is_err()
+        );
+        assert!(
+            validate(&Change {
+                ssid: String::new(),
+                password: String::new()
+            })
+            .is_err()
+        );
     }
     #[test]
     fn share_reads_the_access_point_credentials_back() {

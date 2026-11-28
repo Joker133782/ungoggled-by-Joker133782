@@ -513,13 +513,29 @@ fn draw_line(
     text: &str,
     y: f32,
 ) {
+    draw_text(canvas, font, scale, text, canvas.width() as f32 / 2.0, y);
+}
+/// The width of `text` at `scale`, in pixels.
+fn text_width(font: &ab_glyph::FontRef, scale: f32, text: &str) -> f32 {
+    use ab_glyph::{Font, ScaleFont};
+    let scaled = font.as_scaled(scale);
+    text.chars()
+        .map(|c| scaled.h_advance(font.glyph_id(c)))
+        .sum()
+}
+/// `text` centred on the vertical line `centre_x`, with its baseline at `y`.
+fn draw_text(
+    canvas: &mut image::RgbaImage,
+    font: &ab_glyph::FontRef,
+    scale: f32,
+    text: &str,
+    centre_x: f32,
+    y: f32,
+) {
     use ab_glyph::{Font, ScaleFont, point};
     let scaled = font.as_scaled(scale);
-    let total_w: f32 = text
-        .chars()
-        .map(|c| scaled.h_advance(font.glyph_id(c)))
-        .sum();
-    let mut x = (canvas.width() as f32 - total_w) / 2.0;
+    let total_w = text_width(font, scale, text);
+    let mut x = centre_x - total_w / 2.0;
     for c in text.chars() {
         let id = font.glyph_id(c);
         let glyph = id.with_scale_and_position(scale, point(x, y));
@@ -578,9 +594,184 @@ pub fn render_network_status(lines: &[String]) -> Option<Vec<u8>> {
         .ok()?;
     Some(out.into_inner())
 }
+/// A QR code for `text`, centred in the square `side` pixels wide at (`left`,
+/// `top`): dark modules on a white ground with the standard four-module quiet
+/// zone, every module a whole number of pixels. `false` when the text does not fit a
+/// code or the square is too small to be read.
+fn draw_qr(canvas: &mut image::RgbaImage, text: &str, left: u32, top: u32, side: u32) -> bool {
+    let Ok(code) = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M)
+    else {
+        return false;
+    };
+    let modules = code.width() as u32;
+    let module = side / (modules + 8);
+    // Below this a phone camera across a room does not read it.
+    if module < 4 {
+        return false;
+    }
+    let fill = |canvas: &mut image::RgbaImage, x: u32, y: u32, w: u32, h: u32, v: u8| {
+        for py in y..(y + h).min(canvas.height()) {
+            for px in x..(x + w).min(canvas.width()) {
+                canvas.put_pixel(px, py, image::Rgba([v, v, v, 255]));
+            }
+        }
+    };
+    let drawn = module * (modules + 8);
+    let (left, top) = (left + (side - drawn) / 2, top + (side - drawn) / 2);
+    fill(canvas, left, top, drawn, drawn, 255);
+    for (i, colour) in code.to_colors().into_iter().enumerate() {
+        if colour == qrcode::Color::Dark {
+            let (x, y) = (i as u32 % modules, i as u32 / modules);
+            fill(
+                canvas,
+                left + (x + 4) * module,
+                top + (y + 4) * module,
+                module,
+                module,
+                0,
+            );
+        }
+    }
+    true
+}
+/// The first-start screen (`first_start.rs`) as a PNG: two columns, "join the
+/// Wi-Fi" and "open the console", each with its QR code. `None` when the font
+/// is missing, like `render_network_status`.
+pub fn render_first_start(screen: &crate::first_start::FirstStart) -> Option<Vec<u8>> {
+    let font_bytes = fs::read(STATUS_FONT).ok()?;
+    let font = ab_glyph::FontRef::try_from_slice(&font_bytes).ok()?;
+    let (width, height) = (1920u32, 1080u32);
+    let mut canvas = image::RgbaImage::from_pixel(width, height, image::Rgba([16, 18, 22, 255]));
+    draw_line(&mut canvas, &font, 76.0, "Welcome to ungoggled", 120.0);
+    let side = 520u32;
+    let column = |canvas: &mut image::RgbaImage,
+                  centre_x: f32,
+                  heading: &str,
+                  qr: Option<&str>,
+                  line: &str,
+                  small: &str| {
+        draw_text(canvas, &font, 50.0, heading, centre_x, 250.0);
+        let left = (centre_x - side as f32 / 2.0) as u32;
+        if let Some(qr) = qr {
+            draw_qr(canvas, qr, left, 290, side);
+        }
+        // A long network name or address shrinks to fit its column.
+        let mut scale = 54.0;
+        while scale > 24.0 && text_width(&font, scale, line) > 880.0 {
+            scale -= 2.0;
+        }
+        draw_text(canvas, &font, scale, line, centre_x, 885.0);
+        draw_text(canvas, &font, 38.0, small, centre_x, 950.0);
+    };
+    let password_line = match (&screen.password, screen.open) {
+        (Some(p), _) => format!("Password: {p}"),
+        (None, true) => "No password".to_owned(),
+        (None, false) => "Use the Wi-Fi password you set".to_owned(),
+    };
+    // No code for a password that is not shown: it would read as an open network.
+    let wifi_code = (screen.password.is_some() || screen.open)
+        .then(|| crate::first_start::wifi_qr_text(&screen.ssid, screen.password.as_deref()));
+    column(
+        &mut canvas,
+        480.0,
+        "1. Join this Wi-Fi",
+        wifi_code.as_deref(),
+        &screen.ssid,
+        &password_line,
+    );
+    column(
+        &mut canvas,
+        1440.0,
+        "2. Open the console",
+        Some(&screen.url),
+        screen.url.trim_start_matches("http://"),
+        "Set a password there to begin",
+    );
+    draw_line(
+        &mut canvas,
+        &font,
+        34.0,
+        "This screen goes away by itself once a password is set.",
+        1030.0,
+    );
+    let mut out = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(canvas)
+        .write_to(&mut out, image::ImageFormat::Png)
+        .ok()?;
+    Some(out.into_inner())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_qr_code_is_drawn_module_by_module_with_a_quiet_zone() {
+        let text = "WIFI:S:ungoggled;T:WPA;P:ungoggled;;";
+        let mut canvas = image::RgbaImage::from_pixel(700, 700, image::Rgba([16, 18, 22, 255]));
+        assert!(draw_qr(&mut canvas, text, 50, 60, 520));
+        let code = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M)
+            .unwrap();
+        let modules = code.width() as u32;
+        let module = 520 / (modules + 8);
+        let drawn = module * (modules + 8);
+        // Centred in the 520 pixel square, so the codes of two columns line up.
+        let (left, top) = (50 + (520 - drawn) / 2, 60 + (520 - drawn) / 2);
+        let value = |x: u32, y: u32| canvas.get_pixel(x, y).0[0];
+        // The quiet zone and the corner of the square are white, outside is untouched.
+        assert_eq!(value(left, top), 255);
+        assert_eq!(value(left + 3 * module, top + 3 * module), 255);
+        assert_eq!(value(left - 1, top), 16);
+        assert_eq!(value(left + drawn, top), 16);
+        // Every module is a solid square of its colour.
+        for (i, colour) in code.to_colors().into_iter().enumerate() {
+            let (x, y) = (i as u32 % modules, i as u32 / modules);
+            let want = if colour == qrcode::Color::Dark {
+                0
+            } else {
+                255
+            };
+            for (dx, dy) in [(0, 0), (module - 1, module - 1), (module / 2, module / 2)] {
+                assert_eq!(
+                    value(left + (x + 4) * module + dx, top + (y + 4) * module + dy),
+                    want,
+                    "module {x},{y}"
+                );
+            }
+        }
+        // The three finder squares: top-left module dark, and the centre of its ring light.
+        assert_eq!(code.to_colors()[0], qrcode::Color::Dark);
+        // Too small to be read, or too much for a code: nothing is drawn.
+        let mut small = image::RgbaImage::new(100, 100);
+        assert!(!draw_qr(&mut small, text, 0, 0, 100));
+        assert!(!draw_qr(&mut canvas, &"x".repeat(4000), 0, 0, 520));
+    }
+    #[test]
+    fn the_first_start_screen_is_a_full_hd_picture_with_two_codes() {
+        let screen = crate::first_start::FirstStart {
+            ssid: "ungoggled".into(),
+            password: Some("ungoggled".into()),
+            open: false,
+            url: "http://192.168.50.1".into(),
+        };
+        // Without the system font (not a Raspberry Pi OS image) there is no picture.
+        let Some(png) = render_first_start(&screen) else {
+            assert!(!std::path::Path::new(STATUS_FONT).exists());
+            return;
+        };
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(image.dimensions(), (1920, 1080));
+        let white = |x: u32, y: u32| image.get_pixel(x, y).0[..3] == [255, 255, 255];
+        // Both quiet zones (the white squares at the left and the right).
+        assert!(white(240, 330) && white(1200, 330));
+        assert!(!white(100, 100));
+        // A long network name still renders.
+        let long = crate::first_start::FirstStart {
+            ssid: "A very long name of a Wi-Fi network".into(),
+            password: None,
+            open: false,
+            url: "http://192.168.50.1:8080".into(),
+        };
+        assert!(render_first_start(&long).is_some());
+    }
     #[test]
     fn rejects_invalid_upload_and_letterboxes() {
         assert!(normalize(b"not an image").is_err());

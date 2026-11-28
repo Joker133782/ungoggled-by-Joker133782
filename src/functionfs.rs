@@ -1,5 +1,5 @@
 //! Configfs + FunctionFS USB device transport. Owns only its named gadget.
-use crate::{WorkerArgs, gadget};
+use crate::{WorkerArgs, usb_bulk};
 use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::{
@@ -187,11 +187,13 @@ pub fn run(args: &WorkerArgs) -> Result<()> {
     let mut aoa = vec![String::new(); 6];
     let mut transitioning = false;
     let mut started = false;
+    let mut suspended = false;
     loop {
         let mut e = [0u8; 12];
         ep0.read_exact(&mut e).context("FunctionFS event")?;
         events.fetch_add(1, Ordering::Relaxed);
         let kind = e[8];
+        let was_suspended = std::mem::replace(&mut suspended, kind == 5);
         match kind {
             0 | 1 => {} // bind/unbind occur during AOA re-enumeration
             2 => {
@@ -201,14 +203,15 @@ pub fn run(args: &WorkerArgs) -> Result<()> {
                 );
                 if accessory && !started {
                     let (input, output) = endpoints.take().unwrap();
-                    gadget::start_bulk(input, output, args.clone(), aoa.clone());
+                    usb_bulk::start_bulk(input, output, args.clone(), aoa.clone());
                     started = true;
                 }
                 transitioning = false;
             }
             3 if started && !transitioning => bail!("Goggles disconnected or disabled USB"),
             3 => eprintln!("FunctionFS disabled (bus reset or re-enumeration)"),
-            5 => eprintln!("USB suspend"),
+            5 if !was_suspended => eprintln!("USB suspend"), // the host repeats it ~50 times a second while unplugged
+            5 => {}
             6 => eprintln!("USB resume"),
             4 => {
                 let rt = e[0];

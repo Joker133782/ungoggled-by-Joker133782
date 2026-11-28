@@ -1,11 +1,12 @@
 #!/bin/sh
 # Historical Buster research helper; not part of supported ARM64 releases.
+# Moved to scripts/historical/; run it from the repository root (its paths are relative to it).
 # Migrate the supplied Cosmostreamer Buster Pi, preserving its Wi-Fi credentials.
 # Run from the project with built assets, a matching receiver and legacy plugin.
 # Changes next boot only; the current development service/network stay running.
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo 'Run as root.' >&2; exit 1; }
-binary=${1:?Usage: scripts/install-bench-pi.sh binary libgstomx.so source.tar.xz}
+binary=${1:?Usage: scripts/historical/install-bench-pi.sh binary libgstomx.so source.tar.xz}
 plugin=${2:?Missing legacy OMX plugin}
 source_archive=${3:?Missing corresponding gst-omx source archive}
 test "$(uname -m)" = armv7l
@@ -33,13 +34,13 @@ install -m755 "$binary" "$release/bin/ungoggled"
 cp -R web/dist/. "$release/web/"
 ln -sfn "$release" /opt/dji-hdmi/current
 install -Dm755 scripts/prepare-pi.sh /usr/local/lib/dji-hdmi/prepare-pi.sh
-install -Dm755 scripts/bench-ap.sh /usr/local/lib/dji-hdmi/bench-ap.sh
+install -Dm755 scripts/historical/bench-ap.sh /usr/local/lib/dji-hdmi/bench-ap.sh
 install -Dm644 "$plugin" /usr/local/lib/dji-hdmi/plugins/libgstomx.so
 mkdir -p /usr/local/share/dji-hdmi/web /usr/local/share/dji-hdmi/source
 cp -R web/dist/. /usr/local/share/dji-hdmi/web/
 cp "$source_archive" /usr/local/share/dji-hdmi/source/gst-omx-1.14.4.tar.xz
 cp README.md FINDINGS.MD THIRD_PARTY.md /usr/local/share/dji-hdmi/
-cp scripts/build-legacy-omx.sh /usr/local/share/dji-hdmi/source/
+cp scripts/historical/build-legacy-omx.sh /usr/local/share/dji-hdmi/source/
 if [ "$ap_config" != /etc/dji-hdmi/hostapd.conf ]; then
     install -m600 "$ap_config" /etc/dji-hdmi/hostapd.conf
 fi
@@ -49,7 +50,7 @@ GST_PLUGIN_PATH=/usr/local/lib/dji-hdmi/plugins
 GST_OMX_CONFIG_DIR=/etc/xdg
 EOF
 install -m644 deploy/dji-hdmi.service /etc/systemd/system/dji-hdmi.service
-install -m644 deploy/bench-ap.service /etc/systemd/system/dji-hdmi-ap.service
+install -m644 scripts/historical/bench-ap.service /etc/systemd/system/dji-hdmi-ap.service
 if ! grep -qx 'denyinterfaces wifi0' /etc/dhcpcd.conf; then
     printf '\n# Onboard Wi-Fi belongs to dji-hdmi-ap.service.\ndenyinterfaces wifi0\n' >> /etc/dhcpcd.conf
 fi

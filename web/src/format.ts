@@ -8,6 +8,17 @@ export function modeLabel(mode: string): string {
   if (!m) return mode;
   return `${m[1]} × ${m[2]} · ${m[3]} Hz${scan(m[4] === "i")}`;
 }
+/**
+ * The spectator page's address: plain HTTP on purpose (a spectator's phone gets
+ * no certificate warning), on the port the Pi's HTTP listener really uses.
+ */
+export function spectatorUrl(
+  httpPort?: number,
+  hostname = window.location.hostname,
+): string {
+  const port = httpPort && httpPort !== 80 ? `:${httpPort}` : "";
+  return `http://${hostname}${port}/watch.html`;
+}
 // A mode of 3840 pixels or more across at 50 Hz or more ("3840x2160@60"),
 // which only the first HDMI port can do and which needs a good cable.
 export function is4k60(mode: string): boolean {

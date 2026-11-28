@@ -1,8 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, headers, usePolling } from "../api";
 import type { useNextcloudRelease } from "../nextcloud";
-import { download as downloadFromNextcloud } from "../nextcloud";
+import type { RecordingStatus, Status } from "../types";
+import {
+  download as downloadFromNextcloud,
+  plainDownloadUrl,
+} from "../nextcloud";
 import { PanelHead } from "./PanelHead";
+import { NoteList } from "./NoteList";
 import {
   IconUpdate,
   IconReconnect,
@@ -44,6 +49,55 @@ function remember(id: string | null) {
 }
 const active = (phase?: string) =>
   ["queued", "installing", "restarting"].includes(phase ?? "");
+/** The plain bullets of a package's `### In short` list, if it has one. */
+function inShort(markdown?: string | null): string[] {
+  const lines = (markdown ?? "").split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trim() === "### In short");
+  if (start < 0) return [];
+  const out: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,3} /.test(line)) break;
+    if (line.startsWith("- ")) out.push(line.slice(2).trim());
+    else if (line.trim() && out.length)
+      out[out.length - 1] += ` ${line.trim()}`;
+  }
+  return out;
+}
+/**
+ * Advice before installing, from what the console already knows. Only advice:
+ * the install is never blocked by it.
+ */
+function UpdateAdvice({
+  status,
+  recording,
+}: {
+  status: Status | null;
+  recording: boolean;
+}) {
+  const advice: string[] = [];
+  if (status?.phase === "streaming")
+    advice.push(
+      "A live picture is running and the video pauses while installing. Finish the flight first.",
+    );
+  if (recording)
+    advice.push(
+      "A recording is running. Installing stops it; stop it first so it is saved.",
+    );
+  if (status?.power?.now.length)
+    advice.push(
+      "The Pi reports a weak power supply or heat right now. Fix that before installing.",
+    );
+  if (status?.disk_warning)
+    advice.push("The SD card is almost full. Delete recordings first.");
+  if (advice.length === 0) return null;
+  return (
+    <ul className="warning-text update-advice" role="status">
+      {advice.map((a) => (
+        <li key={a}>{a}</li>
+      ))}
+    </ul>
+  );
+}
 function bytes(n: number): string {
   if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
@@ -57,7 +111,9 @@ export function SoftwareUpdate({
   setShowRelease,
   onBusy,
   visible,
+  status,
 }: {
+  status: Status | null;
   nextcloud: ReturnType<typeof useNextcloudRelease>;
   showRelease: boolean;
   setShowRelease: (v: boolean) => void;
@@ -97,6 +153,12 @@ export function SoftwareUpdate({
   const expectSplash = useRef(false);
   // The immediate upload result bridges the next status poll only.
   const state = uploaded ?? polled?.state;
+  // Only needed for the advice shown once an update is ready to install.
+  const { value: recordingNow } = usePolling<RecordingStatus>(
+    "recording",
+    10000,
+    state?.phase === "ready",
+  );
   const busy = active(state?.phase) || sending || !!pending;
   useEffect(() => {
     if (polled?.state?.id === uploaded?.id) setUploaded(null);
@@ -259,11 +321,7 @@ export function SoftwareUpdate({
           {showRelease && (
             <div className="release-details">
               <h3>What&apos;s new in v{nextcloud.latest.version}</h3>
-              <ul className="release-notes-list">
-                {nextcloud.latest.notes.map((note, i) => (
-                  <li key={i}>{note}</li>
-                ))}
-              </ul>
+              <NoteList notes={nextcloud.latest.notes} />
             </div>
           )}
           <div className="actions">
@@ -291,7 +349,11 @@ export function SoftwareUpdate({
           </div>
           {downloadError && (
             <p role="alert" className="error">
-              {downloadError}
+              {downloadError}{" "}
+              <a href={plainDownloadUrl(nextcloud.latest.file)}>
+                Save the file with this phone&apos;s browser
+              </a>
+              , then choose it in the box below.
             </p>
           )}
         </div>
@@ -356,6 +418,13 @@ export function SoftwareUpdate({
       {state?.phase === "ready" && (
         <div className="update-ready">
           <strong>v{state.version} ready to install</strong>
+          <UpdateAdvice
+            status={status}
+            recording={recordingNow?.recording === true}
+          />
+          {inShort(state.release_notes).length > 0 && (
+            <NoteList notes={inShort(state.release_notes)} />
+          )}
           {state.release_notes && (
             <details>
               <summary>Package release notes</summary>
@@ -387,6 +456,20 @@ export function SoftwareUpdate({
             {state.message}
           </p>
         )}
+      {state?.phase === "succeeded" &&
+        inShort(state.release_notes).length > 0 && (
+          <details className="notes-fold">
+            <summary>
+              What changed in v{state.version}
+              <span className="count">
+                {inShort(state.release_notes).length === 1
+                  ? "1 change"
+                  : `${inShort(state.release_notes).length} changes`}
+              </span>
+            </summary>
+            <NoteList notes={inShort(state.release_notes)} />
+          </details>
+        )}
       {canRetryWithoutHealthCheck && (
         <div className="update-skip-health-check">
           <p className="help">
@@ -415,6 +498,12 @@ export function SoftwareUpdate({
         version={state?.version ?? ""}
         notes={nextcloud.latest?.notes ?? []}
         busy={busy}
+        advice={
+          <UpdateAdvice
+            status={status}
+            recording={recordingNow?.recording === true}
+          />
+        }
         onInstallNow={() => {
           setSplash(false);
           void install();
@@ -453,7 +542,7 @@ function Reachability({
             ? `Update found: v${latest.version}.`
             : "Update server reachable from this phone. You're up to date."
           : reach === "offline"
-            ? "This phone can't reach the update server right now (no internet here?). Upload an update file below instead."
+            ? "This phone can't reach the update server right now (no internet here?). Upload an update file below, or put the Pi on your home Wi-Fi so the phone has both."
             : `${error || "The update server answered with an error"}. Upload an update file below instead.`;
   return (
     <p className={`reach ${tone}`} role="status">
@@ -467,6 +556,7 @@ function UpdateReadySplash({
   version,
   notes,
   busy,
+  advice,
   onInstallNow,
   onInstallLater,
 }: {
@@ -474,6 +564,7 @@ function UpdateReadySplash({
   version: string;
   notes: string[];
   busy: boolean;
+  advice: ReactNode;
   onInstallNow: () => void;
   onInstallLater: () => void;
 }) {
@@ -494,13 +585,8 @@ function UpdateReadySplash({
       }}
     >
       <h3>v{version} downloaded and ready</h3>
-      {notes.length > 0 && (
-        <ul className="release-notes-list">
-          {notes.map((note, i) => (
-            <li key={i}>{note}</li>
-          ))}
-        </ul>
-      )}
+      {notes.length > 0 && <NoteList notes={notes} />}
+      {advice}
       <p className="help">
         Install now, or install later from the Software update section — the
         download stays on the Pi either way.

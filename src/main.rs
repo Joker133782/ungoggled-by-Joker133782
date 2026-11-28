@@ -1,17 +1,22 @@
+mod access_reset;
 mod api;
 mod assets;
 mod auth;
 mod clock;
 mod diag;
+mod diagnosis;
 mod display;
+mod first_start;
 mod functionfs;
 mod g2;
 mod g2_sequence;
-mod gadget;
 mod h264;
 mod hardware;
+mod health;
 mod history;
 mod metrics;
+mod mp4;
+mod panel;
 mod playspeed;
 mod protocol;
 mod recording;
@@ -25,7 +30,10 @@ mod system_fixes;
 mod system_password;
 mod terminal;
 mod tls;
+mod tv_picture;
+mod tv_qr;
 mod update;
+mod usb_bulk;
 mod v1v2;
 mod video;
 mod wifi;
@@ -134,14 +142,6 @@ enum Commands {
 pub struct WorkerArgs {
     #[arg(long, default_value = "/run/dji-hdmi/video.sock")]
     video_socket: PathBuf,
-    /// USB gadget transport. `functionfs` is what the service uses. `gadgetfs`
-    /// is the old diagnostic path: it loses the accessory handshake after the
-    /// goggles reboot (FINDINGS.MD, "FunctionFS transition") and is not even
-    /// mounted on an installed Pi.
-    #[arg(long,default_value="functionfs",value_parser=["functionfs","gadgetfs"])]
-    transport: String,
-    #[arg(long, default_value = "/dev/gadget")]
-    gadget_dir: String,
     #[arg(long)]
     controller: Option<String>,
     #[arg(long,default_value="hdmi",value_parser=["hdmi","test","none"])]
@@ -197,6 +197,13 @@ struct App {
     wifi_busy: Arc<AtomicBool>,
     wifi_error: Arc<Mutex<Option<String>>>,
     beeper_test: Arc<AtomicBool>,
+    /// Counts for the beeper: button actions done or refused.
+    cues: Arc<hardware::Cues>,
+    /// A 4K60 mode that was just applied and not yet confirmed in the console:
+    /// (a number for this change, the mode to go back to). The Pi goes back by
+    /// itself if nobody confirms, whatever happened to the page meanwhile.
+    mode_revert: Arc<Mutex<Option<(u64, String)>>>,
+    mode_changes: Arc<std::sync::atomic::AtomicU64>,
     /// Latched once the clock has been set from a browser or NTP since boot.
     time_synced: Arc<AtomicBool>,
     storage: storage::Store,
@@ -213,10 +220,20 @@ struct App {
     /// network doesn't leave no way to find the Pi again on it; `None` the
     /// rest of the time. Kept current by a background task in `main`.
     network_notice: Arc<Mutex<Option<PathBuf>>>,
+    /// Whether the TV shows the spectator QR codes, and how: set by hand in the
+    /// Spectator stream panel, never remembered (`tv_qr.rs`).
+    tv_qr: Arc<Mutex<tv_qr::Mode>>,
+    /// What the render loop shows for it: the layout and the picture file; `None`
+    /// while off, or when there is nothing to say.
+    tv_view: Arc<Mutex<Option<tv_qr::View>>>,
+    tv_shown: Arc<tokio::sync::Mutex<TvShown>>,
     stream: stream::Controller,
     /// Gates every control-plane route; `/watch.html` and `/api/stream.ts`
     /// deliberately stay outside it so spectators never need a login.
     auth: auth::Store,
+    /// The port of the plain-HTTP listener, where the spectator page is served
+    /// (the share link names it when it is not 80).
+    http_port: u16,
     /// The TLS listener is on, so the session cookie can be marked `Secure`
     /// (the browser then never sends it over plain HTTP).
     secure_cookie: bool,
@@ -224,6 +241,21 @@ struct App {
     terminals: terminal::Terminals,
     /// Remembers what the log already said (`diag.rs`).
     diag: Arc<Mutex<diag::Watcher>>,
+    /// The Pi's latest `vcgencmd get_throttled` reading: `u64::MAX` until there
+    /// is one (or on a Pi without the tool). Shown as `power` in the status.
+    power_bits: Arc<AtomicU64>,
+    /// The web interface on a DSI touch panel (`panel/`).
+    panel: panel::Panel,
+}
+
+/// Where the panel's browser on the Pi itself reaches the web interface: the
+/// HTTPS listener's port on loopback, or the plain one without TLS.
+fn panel_base(listen: &str, tls_listen: &str) -> String {
+    let port = |addr: &str| addr.rsplit(':').next().and_then(|p| p.parse::<u16>().ok());
+    match port(tls_listen) {
+        Some(p) if !tls_listen.is_empty() => format!("https://127.0.0.1:{p}/"),
+        _ => format!("http://127.0.0.1:{}/", port(listen).unwrap_or(80)),
+    }
 }
 
 #[tokio::main]
@@ -268,10 +300,8 @@ async fn main() -> Result<()> {
         Commands::Worker(args) => {
             let result = if args.goggles == "v1v2" {
                 v1v2::run(&args)
-            } else if args.transport == "functionfs" {
-                functionfs::run(&args)
             } else {
-                gadget::run(&args)
+                functionfs::run(&args)
             };
             if let Err(e) = &result {
                 println!("{}", json!({"phase":"error","message":format!("{e:#}")}));
@@ -299,16 +329,30 @@ async fn main() -> Result<()> {
             let settings = settings::Store::open(data_dir.clone())?;
             let auth = auth::Store::open(&data_dir)?;
             let usb_playback = Arc::new(Mutex::new(None));
+            let recording = recording::Controller::new(runtime_dir.join("recording-thumbs"));
             let storage = storage::start(
                 runtime_dir.clone(),
                 settings.clone(),
                 shutdown.clone(),
                 usb_playback.clone(),
             );
+            let status = Arc::new(Mutex::new(
+                json!({"phase":"stopped","video_bytes":0,"bitrate_mbps":0,"hdmi":"idle"}),
+            ));
+            let streaming = status.clone();
+            let (panel, panel_thread) = panel::start(panel::Config {
+                settings: settings.clone(),
+                auth: auth.clone(),
+                shutdown: shutdown.clone(),
+                base: panel_base(&listen, &tls_listen),
+                profile_dir: data_dir.join("panel-browser"),
+                temp_dir: runtime_dir.join("panel-tmp"),
+                x_dir: runtime_dir.join("panel-x"),
+                live: Arc::new(move || streaming.lock_ok()["phase"].as_str() == Some("streaming")),
+                drives_screens: worker.output == "hdmi",
+            });
             let app = App {
-                status: Arc::new(Mutex::new(
-                    json!({"phase":"stopped","video_bytes":0,"bitrate_mbps":0,"hdmi":"idle"}),
-                )),
+                status,
                 last_output: Arc::new(Mutex::new(None)),
                 enabled: Arc::new(AtomicBool::new(!no_autostart)),
                 restart: Arc::new(AtomicU64::new(0)),
@@ -321,29 +365,44 @@ async fn main() -> Result<()> {
                 wifi_busy: Arc::new(AtomicBool::new(false)),
                 wifi_error: Arc::new(Mutex::new(None)),
                 beeper_test: Arc::new(AtomicBool::new(false)),
+                mode_revert: Arc::new(Mutex::new(None)),
+                mode_changes: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                cues: Arc::new(hardware::Cues::new(
+                    recording.saved_counter(),
+                    recording.pending_counter(),
+                )),
                 // A restart of the service does not make the clock wrong again.
                 time_synced: Arc::new(AtomicBool::new(clock::marked_synced())),
                 storage,
                 usb_playback,
                 usb_mpv_socket,
-                recording: recording::Controller::new(runtime_dir.join("recording-thumbs")),
+                recording,
                 disk_warning: Arc::new(Mutex::new(None)),
                 network_notice: Arc::new(Mutex::new(None)),
+                tv_qr: Arc::default(),
+                tv_view: Arc::default(),
+                tv_shown: Arc::default(),
                 stream: stream::Controller::default(),
                 auth,
                 secure_cookie: !tls_listen.is_empty(),
+                http_port: listen
+                    .rsplit(':')
+                    .next()
+                    .and_then(|p| p.parse().ok())
+                    .unwrap_or(80),
                 terminals: terminal::Terminals::default(),
                 diag: Arc::default(),
+                power_bits: Arc::new(AtomicU64::new(u64::MAX)),
+                panel,
             };
             eprintln!(
-                "ungoggled {} ({}) started: kernel {} goggles={} transport={} control_port={} accessory_pid=0x{:04x} decoder={} output={}",
+                "ungoggled {} ({}) started: kernel {} goggles={} control_port={} accessory_pid=0x{:04x} decoder={} output={}",
                 env!("CARGO_PKG_VERSION"),
                 update::running_build().unwrap_or_default(),
                 std::fs::read_to_string("/proc/sys/kernel/osrelease")
                     .unwrap_or_default()
                     .trim(),
                 worker.goggles,
-                worker.transport,
                 worker.control_port,
                 worker.accessory_pid,
                 worker.decoder,
@@ -363,6 +422,7 @@ async fn main() -> Result<()> {
                 app.recording.clone(),
                 app.disk_warning.clone(),
                 app.network_notice.clone(),
+                app.tv_view.clone(),
                 app.stream.clone(),
             )?;
             let supervisor = supervise(app.clone(), worker);
@@ -373,7 +433,8 @@ async fn main() -> Result<()> {
             let notice = app.clone();
             let wifi_notice_task = tokio::spawn(async move {
                 let mut interval = tokio::time::interval(Duration::from_secs(2));
-                let mut shown: Option<Vec<String>> = None;
+                let mut shown: Option<Notice> = None;
+                let mut generation = 0u32;
                 while !notice.shutdown.load(Ordering::Relaxed) {
                     interval.tick().await;
                     let status = tokio::task::spawn_blocking(wifi::client_status)
@@ -393,22 +454,72 @@ async fn main() -> Result<()> {
                             },
                         ]
                     });
-                    if lines == shown {
-                        continue;
-                    }
-                    shown = lines.clone();
-                    *notice.network_notice.lock_ok() = match &lines {
-                        Some(lines) => assets::render_network_status(lines).and_then(|png| {
-                            // tmpfs, like the other runtime-generated images
-                            // (sd-card-full.png) — this is status, not content.
-                            let path = notice.usb_mpv_socket.with_file_name("network-status.png");
-                            std::fs::write(&path, png).ok()?;
-                            Some(path)
-                        }),
+                    // Joined another network: its address. Otherwise, until a
+                    // control password is set, how to get into the console.
+                    let wanted = match lines {
+                        Some(lines) => Some(Notice::Network(lines)),
+                        None if !notice.auth.configured() => {
+                            let port = notice.http_port;
+                            tokio::task::spawn_blocking(move || {
+                                first_start::due(
+                                    false,
+                                    &wifi::share(),
+                                    wifi::ap_address().as_deref(),
+                                    port,
+                                )
+                            })
+                            .await
+                            .ok()
+                            .flatten()
+                            .map(Notice::FirstStart)
+                        }
                         None => None,
                     };
+                    if wanted == shown {
+                        continue;
+                    }
+                    shown = wanted.clone();
+                    let png = match wanted {
+                        Some(now) => tokio::task::spawn_blocking(move || match &now {
+                            Notice::Network(lines) => assets::render_network_status(lines),
+                            Notice::FirstStart(screen) => assets::render_first_start(screen),
+                        })
+                        .await
+                        .ok()
+                        .flatten(),
+                        None => None,
+                    };
+                    // A new name for every picture: the display rebuilds only
+                    // when the path changes, so one fixed name kept showing the
+                    // first notice whatever was written to it later. tmpfs, like
+                    // the other runtime-generated images (sd-card-full.png);
+                    // the picture before the last one is removed, the display
+                    // may still be reading the last.
+                    *notice.network_notice.lock_ok() = png.and_then(|png| {
+                        generation += 1;
+                        let dir = notice.usb_mpv_socket.clone();
+                        let _ = std::fs::remove_file(dir.with_file_name(format!(
+                            "network-status-{}.png",
+                            generation.saturating_sub(2)
+                        )));
+                        let path = dir.with_file_name(format!("network-status-{generation}.png"));
+                        std::fs::write(&path, png).ok()?;
+                        Some(path)
+                    });
                 }
             });
+            // The spectator QR codes follow the network (a joined Wi-Fi, a new
+            // address) while they are on the TV.
+            let tv_qr_task = {
+                let tv = app.clone();
+                tokio::spawn(async move {
+                    let mut interval = tokio::time::interval(Duration::from_secs(2));
+                    while !tv.shutdown.load(Ordering::Relaxed) {
+                        interval.tick().await;
+                        tv.refresh_tv_qr().await;
+                    }
+                })
+            };
             let hardware_status = app.clone();
             let hardware_buttons = app.clone();
             let hardware = hardware::start(
@@ -418,6 +529,7 @@ async fn main() -> Result<()> {
                 app.beeper_test.clone(),
                 report,
                 Arc::new(move |button| hardware_buttons.run_button(button)),
+                app.cues.clone(),
             );
             let samples = app.clone();
             let sampler = tokio::spawn(async move {
@@ -440,6 +552,9 @@ async fn main() -> Result<()> {
                             .ok()
                             .flatten()
                             .or(throttled);
+                        if let Some(bits) = throttled {
+                            samples.power_bits.store(u64::from(bits), Ordering::Relaxed);
+                        }
                     }
                     // While the clock is right, keep the time a reboot will start from
                     // (`clock::remember_time`) at most five minutes behind.
@@ -454,6 +569,7 @@ async fn main() -> Result<()> {
                     }
                 }
             });
+            let spectator_web = web_dir.clone();
             let router = api::router(app.clone(), web_dir);
             let tls_addr = if tls_listen.is_empty() {
                 None
@@ -468,7 +584,7 @@ async fn main() -> Result<()> {
             // prompt (and anyone bookmarking the page) needs the secure
             // origin, not whichever scheme happened to be typed first.
             let http_router = match tls_addr {
-                Some(addr) => redirect_router(addr.port()),
+                Some(addr) => http_router(app.clone(), spectator_web, addr.port()),
                 None => router.clone(),
             };
             eprintln!("ungoggled control interface: http://{listen}");
@@ -510,8 +626,10 @@ async fn main() -> Result<()> {
             let _ = supervisor.join();
             let _ = renderer.join();
             let _ = hardware.join();
+            let _ = panel_thread.join();
             sampler.abort();
             wifi_notice_task.abort();
+            tv_qr_task.abort();
             Ok(())
         }
     }
@@ -530,7 +648,11 @@ async fn wait_for_shutdown_signal(handle: axum_server::Handle) {
 /// install prompt (and anything else that cares about a secure context)
 /// only ever sees that one, regardless of which URL someone typed or
 /// bookmarked first.
-fn redirect_router(https_port: u16) -> axum::Router {
+///
+/// The exception is the spectator page with its player and stream
+/// (`api::spectator_router`): a bystander's phone must not meet a certificate
+/// warning.
+fn http_router(app: App, web: PathBuf, https_port: u16) -> axum::Router {
     async fn redirect(
         axum::extract::State(port): axum::extract::State<u16>,
         headers: HeaderMap,
@@ -548,11 +670,95 @@ fn redirect_router(https_port: u16) -> axum::Router {
         };
         axum::response::Redirect::permanent(&format!("https://{host}{suffix}{uri}"))
     }
-    axum::Router::new()
-        .fallback(redirect)
-        .with_state(https_port)
+    api::spectator_router(app, web).merge(
+        axum::Router::new()
+            .fallback(redirect)
+            .with_state(https_port),
+    )
+}
+/// What the TV QR picture on screen was made for, and how many there were.
+#[derive(Default)]
+struct TvShown {
+    shown: Option<(tv_qr::Mode, tv_qr::Spec)>,
+    generation: u32,
+}
+/// What the screen shows instead of the idle screen (`App::network_notice`).
+#[derive(Clone, PartialEq)]
+enum Notice {
+    /// Joined another network: its name and the Pi's address there.
+    Network(Vec<String>),
+    /// No control password yet: how to join the Wi-Fi and open the console.
+    FirstStart(first_start::FirstStart),
 }
 impl App {
+    /// What the spectator QR codes say, from what the Pi knows of its network.
+    pub async fn tv_qr_spec(&self) -> Option<tv_qr::Spec> {
+        let port = self.http_port;
+        tokio::task::spawn_blocking(move || {
+            tv_qr::spec(
+                &wifi::share(),
+                wifi::ap_address().as_deref(),
+                &wifi::client_status(),
+                port,
+            )
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+    /// Makes `tv_view` what `tv_qr` asks for: draws the picture when the mode
+    /// or what it says changed, drops it when the codes are off. A new file
+    /// name for every picture (the render loop notices a change by the path);
+    /// the one before the last is removed, the display may still read the last.
+    pub async fn refresh_tv_qr(&self) {
+        let mut state = self.tv_shown.lock().await;
+        let mode = *self.tv_qr.lock_ok();
+        let wanted = match mode {
+            tv_qr::Mode::Off => None,
+            mode => self.tv_qr_spec().await.map(|spec| (mode, spec)),
+        };
+        if wanted == state.shown {
+            return;
+        }
+        state.shown = wanted.clone();
+        let picture = match wanted {
+            Some((mode, spec)) => {
+                tokio::task::spawn_blocking(move || tv_picture::render(&spec, mode))
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|png| (mode, png))
+            }
+            None => None,
+        };
+        *self.tv_view.lock_ok() = picture.and_then(|(mode, png)| {
+            state.generation += 1;
+            let place = self.usb_mpv_socket.clone();
+            let _ = std::fs::remove_file(
+                place.with_file_name(format!("tv-qr-{}.png", state.generation.saturating_sub(2))),
+            );
+            let picture = place.with_file_name(format!("tv-qr-{}.png", state.generation));
+            std::fs::write(&picture, png).ok()?;
+            Some(tv_qr::View { mode, picture })
+        });
+    }
+    /// Saves the last ~30 seconds and plays them on the screen. Refused while
+    /// a live picture is running (the pilot's helper would blank the screen
+    /// for the people watching the flight) and while an update installs.
+    pub fn replay_last(&self) -> Result<String, String> {
+        let why = |e: anyhow::Error| format!("{e:#}");
+        update::api::ensure_idle().map_err(why)?;
+        if self.status.lock_ok()["phase"].as_str() == Some("streaming") {
+            return Err("a live picture is running; replay is possible once it is over".into());
+        }
+        let saved = self
+            .recording
+            .save_replay(&api::recordings_dir(self))
+            .map_err(why)?;
+        let name = saved["name"].as_str().unwrap_or_default().to_owned();
+        *self.usb_playback.lock_ok() = Some(api::recordings_dir(self).join(&name));
+        Ok(format!("replaying {name}"))
+    }
     /// What a GPIO button is set to do. Called on its own thread; the text
     /// that comes back is written to the log.
     fn run_button(&self, button: &settings::GpioButton) -> Result<String, String> {
@@ -602,6 +808,74 @@ impl App {
                 self.restart.fetch_add(1, Ordering::Relaxed);
                 Ok("receiver restarted".into())
             }
+            ReplayClip => self.replay_last(),
+            ResetAccess => {
+                // The hold is what keeps a knock from getting here; settings
+                // that say otherwise are refused when they are saved.
+                if button.hold_ms != settings::ACCESS_RESET_HOLD_MS {
+                    return Err("this button has to be held for 10 seconds".into());
+                }
+                let _lock = self.operations.lock_ok();
+                update::api::ensure_idle().map_err(why)?;
+                access_reset::run(&access_reset::Parts {
+                    control_password: &|| self.auth.reset(),
+                    root_password: &|| system_password::set_root(system_password::FACTORY_PASSWORD),
+                    wifi: &|| {
+                        // A scan or a Wi-Fi change that is running finishes
+                        // first (it takes seconds): a reset that stopped short
+                        // of the Wi-Fi would be a half reset.
+                        let waited = Instant::now();
+                        while self.wifi_busy.swap(true, Ordering::SeqCst) {
+                            if waited.elapsed() > Duration::from_secs(30) {
+                                anyhow::bail!("a Wi-Fi change is still in progress after 30 s");
+                            }
+                            thread::sleep(Duration::from_millis(250));
+                        }
+                        let result = wifi::reset_to_factory();
+                        self.wifi_busy.store(false, Ordering::Relaxed);
+                        result
+                    },
+                    throwaway: std::env::var_os(system_password::KEEP_ENV).is_some(),
+                })
+            }
+            ToggleStream => {
+                let _lock = self.operations.lock_ok();
+                update::api::ensure_idle().map_err(why)?;
+                let mut next = self.settings.get();
+                next.stream_enabled = !next.stream_enabled;
+                let on = next.stream_enabled;
+                self.settings.save(next).map_err(why)?;
+                Ok(format!(
+                    "spectator stream {}",
+                    if on { "on" } else { "off" }
+                ))
+            }
+            StopPlayback => {
+                if self.usb_playback.lock_ok().take().is_none() {
+                    return Err("nothing is playing".into());
+                }
+                Ok("playback stopped".into())
+            }
+            NextIdleScreen => {
+                let _lock = self.operations.lock_ok();
+                update::api::ensure_idle().map_err(why)?;
+                let mut next = self.settings.get();
+                let ids: Vec<String> = assets::list(&self.settings.dir.join("images"))
+                    .iter()
+                    .filter_map(|v| v["id"].as_str().map(str::to_owned))
+                    .collect();
+                if ids.len() < 2 {
+                    return Err("there is only one idle screen to choose from".into());
+                }
+                let at = next
+                    .fallback_image
+                    .as_ref()
+                    .and_then(|current| ids.iter().position(|id| id == current));
+                let chosen = ids[at.map_or(0, |i| (i + 1) % ids.len())].clone();
+                next.fallback_image = Some(chosen.clone());
+                self.settings.save(next).map_err(why)?;
+                Ok(format!("idle screen: {chosen}"))
+            }
             Script => {
                 let name = button.script.as_deref().unwrap_or_default();
                 hardware::run_script(&self.settings.dir, name)
@@ -646,6 +920,15 @@ impl App {
         );
         s["build_id"] = json!(update::running_build());
         s["disk_warning"] = json!(self.disk_warning.lock_ok().is_some());
+        s["stream_viewers"] = json!(self.stream.viewers());
+        s["http_port"] = json!(self.http_port);
+        // What the Pi says about its own power supply and heat: under-voltage
+        // looks like random USB drops and a black picture, so it is shown.
+        let bits = self.power_bits.load(Ordering::Relaxed);
+        if let Ok(bits) = u32::try_from(bits) {
+            let (now, since_boot) = diag::throttle_flags(bits);
+            s["power"] = json!({"now": now, "since_boot": since_boot});
+        }
         s["reboot_required"] = json!(system_fixes::reboot_required());
         if let Some(clock) = clock::now() {
             s["time_unix_ms"] = json!(clock.unix_ms);
@@ -709,10 +992,6 @@ fn supervise(app: App, args: WorkerArgs) -> thread::JoinHandle<()> {
             let mut cmd = Command::new(std::env::current_exe().unwrap());
             cmd.args([
                 "worker",
-                "--transport",
-                &args.transport,
-                "--gadget-dir",
-                &args.gadget_dir,
                 "--output",
                 &args.output,
                 "--decoder",
@@ -760,10 +1039,9 @@ fn supervise(app: App, args: WorkerArgs) -> thread::JoinHandle<()> {
             match cmd.spawn() {
                 Ok(mut child) => {
                     eprintln!(
-                        "Receiver worker started (pid {}): goggles={} transport={}",
+                        "Receiver worker started (pid {}): goggles={}",
                         child.id(),
-                        mode,
-                        args.transport
+                        mode
                     );
                     let observed = app.clone();
                     let stdout = child.stdout.take().unwrap();
@@ -901,7 +1179,21 @@ fn doctor() -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::goggles_mode;
+    use super::{goggles_mode, panel_base};
+
+    #[test]
+    fn the_panel_browser_uses_the_https_port_on_loopback() {
+        assert_eq!(
+            panel_base("0.0.0.0:80", "0.0.0.0:443"),
+            "https://127.0.0.1:443/"
+        );
+        assert_eq!(
+            panel_base("127.0.0.1:18191", "127.0.0.1:18443"),
+            "https://127.0.0.1:18443/"
+        );
+        // TLS switched off: the plain listener.
+        assert_eq!(panel_base("0.0.0.0:8080", ""), "http://127.0.0.1:8080/");
+    }
 
     #[test]
     fn a_fixed_choice_in_the_web_interface_wins_over_the_system_value() {

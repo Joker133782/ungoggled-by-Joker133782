@@ -21,6 +21,7 @@ export function WifiPanel({
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [joinSsid, setJoinSsid] = useState("");
+  const [other, setOther] = useState(false);
   const [joinPassword, setJoinPassword] = useState("");
   const [joinBusy, setJoinBusy] = useState(false);
   const [leaveBusy, setLeaveBusy] = useState(false);
@@ -31,7 +32,9 @@ export function WifiPanel({
   async function scan() {
     setScanBusy(true);
     setError("");
-    const request = withTimeout(null, 15000);
+    // Longer than the receiver's own limit for a scan, so a slow scan is not
+    // abandoned half way.
+    const request = withTimeout(null, 40000);
     try {
       const r = await api<{ networks: WifiNetwork[] }>("wifi/scan", {
         signal: request.signal,
@@ -60,8 +63,8 @@ export function WifiPanel({
     }
   }
   return (
-    <section className="panel wifi">
-      <PanelHead icon={<IconWifi />} title="Wi-Fi access point" wiki="wifi" />
+    <section className="panel wifi" id="wifi-panel">
+      <PanelHead icon={<IconWifi />} title="Wi-Fi" wiki="wifi" />
       {wifi?.available ? (
         <form
           onSubmit={(e) => {
@@ -82,6 +85,9 @@ export function WifiPanel({
               .finally(() => setBusy(false));
           }}
         >
+          <p>
+            <strong>The Pi&apos;s own Wi-Fi</strong>
+          </p>
           <div className="wifi-fields">
             <label>
               SSID
@@ -101,14 +107,18 @@ export function WifiPanel({
               <input
                 type="password"
                 value={password}
-                required
+                placeholder="Leave empty to keep the current one"
                 minLength={8}
                 maxLength={63}
                 autoComplete="new-password"
                 onChange={(e) => setPassword(e.target.value)}
               />
             </label>
-            <button disabled={busy || disabled || wifi.applying}>
+            <button
+              disabled={
+                busy || disabled || wifi.applying || (!dirty && !password)
+              }
+            >
               <IconCheck /> Apply Wi-Fi
             </button>
           </div>
@@ -124,7 +134,7 @@ export function WifiPanel({
         <>
           <hr />
           <p>
-            <strong>Join an existing Wi-Fi network</strong>
+            <strong>Join another Wi-Fi network</strong>
           </p>
           {client?.active ? (
             <div>
@@ -172,49 +182,67 @@ export function WifiPanel({
               }}
             >
               <div className="wifi-fields">
-                <label>
-                  Nearby networks
-                  <select
-                    value=""
-                    disabled={scanBusy || disabled}
-                    onChange={(e) => {
-                      if (e.target.value) setJoinSsid(e.target.value);
-                    }}
-                  >
-                    <option value="">
-                      {scanBusy
-                        ? "Scanning…"
-                        : networks
-                          ? networks.length > 0
-                            ? "Pick a network…"
-                            : "No networks found"
-                          : "Scan first, or type the SSID below"}
-                    </option>
-                    {networks?.map((n) => (
-                      <option key={n.ssid} value={n.ssid}>
-                        {n.secured ? "🔒 " : ""}
-                        {n.ssid} ({n.signal}%)
-                      </option>
-                    ))}
-                  </select>
-                </label>
                 <button
                   type="button"
                   disabled={scanBusy || disabled}
                   onClick={() => void scan()}
                 >
-                  <IconWifi /> {scanBusy ? "Scanning…" : "Scan for networks"}
+                  <IconWifi />{" "}
+                  {scanBusy
+                    ? "Scanning…"
+                    : networks
+                      ? "Scan again"
+                      : "Scan for networks"}
                 </button>
-                <label>
-                  Network SSID
-                  <input
-                    value={joinSsid}
-                    required
-                    maxLength={32}
-                    autoComplete="off"
-                    onChange={(e) => setJoinSsid(e.target.value)}
-                  />
-                </label>
+                {networks && networks.length > 0 && (
+                  <ul className="network-list" aria-label="Nearby networks">
+                    {networks.map((n) => (
+                      <li key={n.ssid}>
+                        <button
+                          type="button"
+                          className={`network${joinSsid === n.ssid && !other ? " selected" : ""}`}
+                          aria-pressed={joinSsid === n.ssid && !other}
+                          onClick={() => {
+                            setJoinSsid(n.ssid);
+                            setOther(false);
+                          }}
+                        >
+                          <span>
+                            {n.secured ? "🔒 " : ""}
+                            {n.ssid}
+                          </span>
+                          <small>{n.signal}%</small>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {networks && networks.length === 0 && (
+                  <p className="help">No networks found.</p>
+                )}
+                {networks === null || networks.length === 0 || other ? (
+                  <label>
+                    Network name (SSID)
+                    <input
+                      value={joinSsid}
+                      required
+                      maxLength={32}
+                      autoComplete="off"
+                      onChange={(e) => setJoinSsid(e.target.value)}
+                    />
+                  </label>
+                ) : (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => {
+                      setOther(true);
+                      setJoinSsid("");
+                    }}
+                  >
+                    Other network…
+                  </button>
+                )}
                 <label>
                   Password
                   <input
@@ -226,7 +254,11 @@ export function WifiPanel({
                     onChange={(e) => setJoinPassword(e.target.value)}
                   />
                 </label>
-                <button disabled={joinBusy || disabled || client?.applying}>
+                <button
+                  disabled={
+                    joinBusy || disabled || client?.applying || !joinSsid
+                  }
+                >
                   <IconCheck /> Join network
                 </button>
               </div>
